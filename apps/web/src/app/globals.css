@@ -1,0 +1,72 @@
+@import "tailwindcss";
+
+/* ALONQ brand tokens. Flat colour only: no gradients, no shadows. */
+@theme {
+  --color-forest: #0f3d2e;
+  --color-forest-soft: #1d5a45;
+  --color-cream: #f3efe3;
+  --color-paper: #fbf9f2;
+  --color-volt: #cfe33a;
+  --color-lilac: #c7a8f5;
+  --color-plum: #4b2c91;
+  --color-persimmon: #e0552a;
+  --color-butter: #f5cb3c;
+  --color-muted: #3e5a4f;
+  --color-body: #24453a;
+  --color-line: #d7d2c2;
+  --color-up: #1d7a4c;
+  --color-down: #b83a16;
+
+  --font-display: var(--font-bricolage), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-instrument), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, monospace;
+
+  --radius-tile: 2rem;
+  --radius-card: 1.25rem;
+
+  --ease-alonq: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@layer base {
+  html {
+    background: var(--color-cream);
+    color: var(--color-forest);
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    font-family: var(--font-sans);
+  }
+  ::selection {
+    background: var(--color-volt);
+    color: var(--color-forest);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-plum);
+    outline-offset: 3px;
+  }
+  .num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Lenis smooth scroll */
+html.lenis,
+html.lenis body {
+  height: auto;
+}
+.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
+}
+.lenis.lenis-stopped {
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
