@@ -4,12 +4,14 @@
 @theme {
   --color-forest: #0f3d2e;
   --color-forest-soft: #1d5a45;
+  --color-forest-line: #2e5e4c;
   --color-cream: #f3efe3;
   --color-paper: #fbf9f2;
   --color-volt: #cfe33a;
   --color-lilac: #c7a8f5;
   --color-plum: #4b2c91;
   --color-persimmon: #e0552a;
+  --color-persimmon-ink: #7a2a0e;
   --color-butter: #f5cb3c;
   --color-muted: #3e5a4f;
   --color-body: #24453a;
@@ -60,6 +62,22 @@ html.lenis body {
 }
 .lenis.lenis-stopped {
   overflow: hidden;
+}
+
+/* Hero intro states, only when motion is allowed. Elements the intro animates start hidden
+   so the first paint never flashes the final layout (opacity only: no layout shift), and the
+   headline rows clip their letters until the intro removes data-masking. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-intro] {
+    opacity: 0;
+  }
+  h1[data-masking] [data-row] {
+    overflow: hidden;
+  }
+  /* The problem manifesto starts dim until its words are split and scroll-driven. */
+  [data-manifesto]:not([data-split]) {
+    opacity: 0.16;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

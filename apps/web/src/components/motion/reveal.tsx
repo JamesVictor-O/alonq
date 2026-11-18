@@ -3,8 +3,20 @@
 import { useRef, type ReactNode } from "react";
 import { gsap, useGSAP, motionOK } from "@/lib/gsap";
 
-/** Fades and lifts its direct children in, staggered, when they scroll into view. */
-export function Reveal({ children, className, stagger = 0.08 }: { children: ReactNode; className?: string; stagger?: number }) {
+type Props = {
+  children: ReactNode;
+  className?: string;
+  stagger?: number;
+  /** Distance each child rises, in px. */
+  y?: number;
+  /** ScrollTrigger start for the wrapper, e.g. "top 85%". */
+  start?: string;
+  /** Per-child duration in seconds; defaults to the project default (0.8). */
+  duration?: number;
+};
+
+/** Fades and lifts its direct children in, staggered, when the wrapper scrolls into view. */
+export function Reveal({ children, className, stagger = 0.08, y = 28, start = "top 85%", duration }: Props) {
   const ref = useRef<HTMLDivElement>(null);
 
   useGSAP(
@@ -12,10 +24,11 @@ export function Reveal({ children, className, stagger = 0.08 }: { children: Reac
       const mm = gsap.matchMedia();
       mm.add(motionOK, () => {
         gsap.from(ref.current!.children, {
-          y: 28,
+          y,
           autoAlpha: 0,
           stagger,
-          scrollTrigger: { trigger: ref.current, start: "top 85%" },
+          ...(duration === undefined ? {} : { duration }),
+          scrollTrigger: { trigger: ref.current, start },
         });
       });
     },
