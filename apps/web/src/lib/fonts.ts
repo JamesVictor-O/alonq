@@ -1,13 +1,11 @@
 import localFont from "next/font/local";
 
+// Variable (wght 600-800 + optical size 12-96). The opsz axis narrows the letterforms at
+// display sizes; browsers apply it automatically (font-optical-sizing: auto).
 export const display = localFont({
   variable: "--font-bricolage",
   display: "swap",
-  src: [
-    { path: "../fonts/bricolage-grotesque-latin-600-normal.woff2", weight: "600" },
-    { path: "../fonts/bricolage-grotesque-latin-700-normal.woff2", weight: "700" },
-    { path: "../fonts/bricolage-grotesque-latin-800-normal.woff2", weight: "800" },
-  ],
+  src: [{ path: "../fonts/bricolage-grotesque-latin-opsz-wght-variable.woff2", weight: "600 800", style: "normal" }],
 });
 
 export const sans = localFont({

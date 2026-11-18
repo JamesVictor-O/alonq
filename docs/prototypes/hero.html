@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ALONQ · Hero prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700..800&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+:root{--forest:#0F3D2E;--cream:#F3EFE3;--paper:#FBF9F2;--volt:#CFE33A;--lilac:#C7A8F5;--plum:#4B2C91;--persimmon:#E0552A;--butter:#F5CB3C;--muted:#3E5A4F;--body:#24453A;--line:#D7D2C2;
+--display:"Bricolage Grotesque",system-ui,sans-serif;--sans:"Instrument Sans",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--cream);color:var(--forest);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+::selection{background:var(--volt);color:var(--forest)}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--plum);outline-offset:3px}
+.hero{position:relative;min-height:100svh;display:grid;grid-template-rows:auto 1fr auto;padding:0 clamp(20px,3.2vw,48px);overflow:hidden;cursor:default}
+/* nav */
+nav{display:flex;align-items:center;justify-content:space-between;height:92px;position:relative;z-index:5}
+.lock{display:flex;align-items:center;gap:10px;text-decoration:none}
+.lock svg{display:block}
+.links{display:flex;align-items:center;gap:34px;font-size:15px;font-weight:500}
+.links a{text-decoration:none;position:relative}
+.links a::after{content:"";position:absolute;left:0;right:0;bottom:-5px;height:2px;background:var(--forest);transform:scaleX(0);transform-origin:right;transition:transform .45s cubic-bezier(.22,1,.36,1)}
+.links a:hover::after{transform:scaleX(1);transform-origin:left}
+.btn{display:inline-flex;align-items:center;gap:10px;height:48px;padding:0 22px;border-radius:999px;font-weight:600;font-size:15px;text-decoration:none;border:0;cursor:pointer;font-family:var(--sans)}
+.btn-primary{background:var(--forest);color:var(--volt)}
+.btn-primary .arr{transition:transform .4s cubic-bezier(.22,1,.36,1)}
+.btn-primary:hover .arr{transform:translateX(4px)}
+/* stage */
+.stage{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 360px;align-items:end;gap:40px;padding-bottom:5vh}
+.eyebrow{position:absolute;top:2vh;left:0;font-family:var(--mono);font-size:12.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);display:flex;gap:18px}
+.eyebrow span+span::before{content:"";display:inline-block;width:22px;height:1px;background:var(--muted);vertical-align:middle;margin-right:18px}
+h1{font-family:var(--display);font-weight:800;font-size:clamp(108px,20.5vw,350px);letter-spacing:-.058em;line-height:.8;margin:0;padding-top:8vh;position:relative;z-index:2}
+h1 .row{display:block;padding-bottom:.06em;margin-bottom:-.06em}
+h1.masking .row{overflow:hidden}
+h1 .row:last-child{padding-bottom:.2em;margin-bottom:-.2em}
+h1 .row>span{display:inline-block}
+.o{position:relative;display:inline-block;width:.53em;height:.53em;margin:0 .012em 0 .018em;vertical-align:baseline}
+.coin{position:absolute;inset:0;border-radius:50%;background:var(--forest);z-index:2;will-change:transform}
+.ring{position:absolute;inset:0;border-radius:50%;border:.068em solid var(--plum);z-index:-1;will-change:transform}
+.ghost{position:absolute;width:.06em;height:.06em;margin:-.03em 0 0 -.03em;border-radius:50%;background:var(--plum);opacity:0;pointer-events:none;z-index:0}
+.side{position:relative;z-index:3;align-self:stretch;display:flex;flex-direction:column;justify-content:space-between;padding:calc(8vh + .2em) 0 1.6vh}
+.side p{margin:0;font-size:18px;line-height:1.55;color:var(--body);max-width:32ch}
+.side p strong{color:var(--forest);font-weight:600}
+.ctas{display:flex;align-items:center;gap:22px;flex-wrap:wrap}
+.film{font-weight:600;font-size:15px;text-decoration:none;display:inline-flex;align-items:center;gap:10px;background:none;border:0;cursor:pointer;color:var(--forest);font-family:var(--sans);padding:0}
+.film i{width:30px;height:30px;border-radius:50%;border:1.5px solid var(--forest);display:inline-flex;align-items:center;justify-content:center}
+.hint{position:absolute;font-family:var(--mono);font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);white-space:nowrap;z-index:3;pointer-events:none}
+/* tapes */
+.tapes{border-top:1.5px solid var(--forest);margin:0 calc(-1*clamp(20px,3.2vw,48px));position:relative;z-index:3;background:var(--cream)}
+.tape{display:grid;grid-template-columns:200px minmax(0,1fr) 230px;align-items:center;height:58px;border-bottom:1px solid var(--line);padding:0 clamp(20px,3.2vw,48px)}
+.tape:last-child{border-bottom:0}
+.tl{font-family:var(--mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;display:flex;align-items:center;gap:10px}
+.tl b{display:inline-block;width:14px;height:14px;border-radius:50%}
+.track{position:relative;height:100%;overflow:hidden;-webkit-mask:linear-gradient(90deg,#000 80%,transparent);mask:linear-gradient(90deg,#000 80%,transparent)}
+.lane{position:absolute;left:0;top:0;height:100%;display:flex;align-items:center;gap:44px;white-space:nowrap}
+.fill{font-family:var(--mono);font-size:14.5px;display:inline-flex;align-items:center;gap:12px;color:var(--forest)}
+.fill .side-b{font-weight:500}
+.tag{font-family:var(--mono);font-size:11px;letter-spacing:.07em;text-transform:uppercase;padding:4px 8px;border-radius:6px;color:var(--forest)}
+.lag{color:var(--plum);font-weight:500}
+.read{font-family:var(--mono);font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);text-align:right}
+.read em{font-style:normal;color:var(--forest);font-weight:500;font-size:14px;letter-spacing:.02em}
+.sim{position:absolute;right:clamp(20px,3.2vw,48px);top:-30px;font-family:var(--mono);font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+/* modal */
+.modal{position:fixed;inset:0;background:rgba(15,61,46,.94);display:none;align-items:center;justify-content:center;z-index:50}
+.modal.open{display:flex}
+.modal .box{width:min(980px,90vw);aspect-ratio:16/9;background:var(--forest);border:1.5px solid var(--lilac);border-radius:28px;display:flex;align-items:center;justify-content:center;color:var(--cream);font-family:var(--mono);font-size:13px;letter-spacing:.08em;text-transform:uppercase;text-align:center;padding:24px}
+.modal button{position:absolute;top:24px;right:24px}
+@media (max-width:1023px){
+  .stage{grid-template-columns:1fr;gap:28px}
+  .links{display:none}
+  h1{font-size:clamp(96px,30vw,280px);padding-top:10vh}
+  .tape{grid-template-columns:110px minmax(0,1fr);height:52px}
+  .read{display:none}
+  .eyebrow span:nth-child(2){display:none}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<section class="hero" id="hero">
+  <nav>
+    <a class="lock" href="#" aria-label="ALONQ home">
+      <svg viewBox="14 14 92 92" width="30" height="30" aria-hidden="true"><circle cx="74" cy="72" r="28" fill="none" stroke="#4B2C91" stroke-width="7"/><circle cx="46" cy="46" r="28" fill="#0F3D2E"/></svg>
+      <svg viewBox="0 0 532 240" width="78" height="35" aria-hidden="true"><path transform="translate(4 175)" d="M37.2 2.8Q28.4 2.8 21.6 -0.7Q14.8 -4.2 11 -10.9Q7.2 -17.6 7.2 -27.2Q7.2 -36.2 10.7 -42.1Q14.2 -48 20.9 -51.5Q27.6 -55 37 -57.3Q46.4 -59.6 58.4 -61.4Q64.2 -62.4 68.1 -63.3Q72 -64.2 74 -66.2Q76 -68.2 76 -72Q76 -77 72.4 -80.6Q68.8 -84.2 60.8 -84.2Q55.2 -84.2 50.7 -82.2Q46.2 -80.2 43 -76.4Q39.8 -72.6 38.2 -67.2L9.8 -75.6Q12.4 -84 17.1 -90.2Q21.8 -96.4 28.4 -100.5Q35 -104.6 43.5 -106.5Q52 -108.4 61.6 -108.4Q77.6 -108.4 87.7 -103.3Q97.8 -98.2 102.7 -87.5Q107.6 -76.8 107.6 -60V-43.8Q107.6 -36.6 107.9 -29.3Q108.2 -22 108.7 -14.7Q109.2 -7.4 110 0H81.6Q80.8 -4.6 80 -11.1Q79.2 -17.6 78.8 -24.4H75Q72.2 -16.8 66.9 -10.5Q61.6 -4.2 54.1 -0.7Q46.6 2.8 37.2 2.8ZM51.8 -20Q55.4 -20 59.1 -21.3Q62.8 -22.6 66.2 -24.9Q69.6 -27.2 72.4 -30.6Q75.2 -34 76.6 -38L76.2 -53.8L80.6 -52.8Q76.8 -50.4 72.2 -49Q67.6 -47.6 62.9 -46.8Q58.2 -46 53.7 -45.1Q49.2 -44.2 45.7 -42.8Q42.2 -41.4 40.2 -39Q38.2 -36.6 38.2 -32.4Q38.2 -26.8 42 -23.4Q45.8 -20 51.8 -20Z M123.4 0V-144H155V0Z M220.6 2.8Q204.6 2.8 192.3 -3.4Q180 -9.6 173 -22Q166 -34.4 166 -53Q166 -71.6 173 -83.9Q180 -96.2 192.4 -102.3Q204.8 -108.4 220.8 -108.4Q236.8 -108.4 249.2 -102.2Q261.6 -96 268.6 -83.7Q275.6 -71.4 275.6 -52.8Q275.6 -33.8 268.4 -21.4Q261.2 -9 248.7 -3.1Q236.2 2.8 220.6 2.8ZM221.6 -20.6Q228.8 -20.6 233.6 -23.9Q238.4 -27.2 240.8 -34Q243.2 -40.8 243.2 -50.8Q243.2 -61.4 240.6 -68.7Q238 -76 232.9 -79.9Q227.8 -83.8 219.8 -83.8Q213 -83.8 208.1 -80.5Q203.2 -77.2 200.8 -70.4Q198.4 -63.6 198.4 -53.4Q198.4 -37 204.5 -28.8Q210.6 -20.6 221.6 -20.6Z M286.4 0V-63.6V-105.6H312.4L312.8 -74.6H316.8Q319.4 -85.8 324.2 -93.4Q329 -101 336.4 -104.7Q343.8 -108.4 353.8 -108.4Q372.4 -108.4 382.1 -95.4Q391.8 -82.4 391.8 -54V0H359.4V-50.4Q359.4 -66.8 354.7 -74.3Q350 -81.8 340.8 -81.8Q333.2 -81.8 328.3 -77.2Q323.4 -72.6 321 -65Q318.6 -57.4 318.6 -48V0Z M479.6 33.8V4Q479.6 -0.8 480.3 -5.9Q481 -11 482.2 -16.7Q483.4 -22.4 484.6 -28H480.4Q477.2 -17.8 472.5 -10.9Q467.8 -4 460.9 -0.6Q454 2.8 444 2.8Q430 2.8 420.5 -4.4Q411 -11.6 406.2 -24Q401.4 -36.4 401.4 -52Q401.4 -69.6 406.8 -82.2Q412.2 -94.8 422.4 -101.6Q432.6 -108.4 446.4 -108.4Q455.8 -108.4 463.1 -104.9Q470.4 -101.4 475.1 -94.2Q479.8 -87 481.4 -75.6H485.6V-105.4H512V-52.8V33.8ZM456.4 -22.6Q460.8 -22.6 464.4 -24.2Q468 -25.8 470.8 -28.6Q473.6 -31.4 475.6 -34.9Q477.6 -38.4 478.6 -42.2Q479.6 -46 479.6 -49.8V-54.2Q479.6 -58.4 478.4 -63.3Q477.2 -68.2 474.6 -72.5Q472 -76.8 467.7 -79.5Q463.4 -82.2 457.2 -82.2Q450.6 -82.2 445.6 -78.5Q440.6 -74.8 438 -68Q435.4 -61.2 435.4 -51.8Q435.4 -43.2 437.9 -36.6Q440.4 -30 445.1 -26.3Q449.8 -22.6 456.4 -22.6Z" fill="#0F3D2E"/></svg>
+    </a>
+    <div class="links"><a href="#how">How it works</a><a href="#safety">Safety</a><a href="#leaders">Leaders</a><a href="#docs">Docs</a></div>
+    <a class="btn btn-primary" href="#app">Launch app <span class="arr" aria-hidden="true">&rarr;</span></a>
+  </nav>
+
+  <div class="stage">
+    <div class="eyebrow"><span>Copy trading for tokenized stocks</span><span>Robinhood Chain &times; Reactive Network</span></div>
+    <h1 class="masking" aria-label="Trade along.">
+      <span class="row"><span class="w1">Trade</span></span>
+      <span class="row"><span class="w2">al<span class="o" id="o"><span class="ring" id="ring"></span><span class="coin" id="coin"></span></span>ng.</span></span>
+    </h1>
+    <div class="side">
+      <p>Follow a trader on Robinhood Chain. <strong>Your own vault copies their Stock Token trades about a second later</strong>, checked against the real stock price. Your keys never move.</p>
+      <div class="ctas">
+        <a class="btn btn-primary" id="cta" href="#app">Start following <span class="arr" aria-hidden="true">&rarr;</span></a>
+        <button class="film" id="filmBtn" type="button"><i aria-hidden="true"><svg width="10" height="12" viewBox="0 0 10 12"><path d="M1 1 L9 6 L1 11 Z" fill="#0F3D2E"/></svg></i>Watch the film</button>
+      </div>
+    </div>
+    <span class="hint" id="hint">Move your cursor. It follows you.</span>
+  </div>
+
+  <div class="tapes" aria-label="Simulated preview of a leader's trades and a follower vault's copies">
+    <span class="sim">Simulated preview</span>
+    <div class="tape">
+      <span class="tl"><b style="background:var(--forest)"></b>Leader</span>
+      <div class="track"><div class="lane" id="laneL"></div></div>
+      <span class="read">Avg lag <em id="avg">1.1s</em></span>
+    </div>
+    <div class="tape">
+      <span class="tl"><b style="background:transparent;border:3px solid var(--plum)"></b>Your vault</span>
+      <div class="track"><div class="lane" id="laneV"></div></div>
+      <span class="read">Keys held by ALONQ <em>0</em></span>
+    </div>
+  </div>
+</section>
+
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-label="ALONQ film">
+  <button class="btn btn-primary" id="close" type="button">Close</button>
+  <div class="box">The 30-second film plays here<br>(alonq-story.mp4)</div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.13.0/gsap.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.13.0/SplitText.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.13.0/CustomEase.min.js"></script>
+<script>
+(function(){
+gsap.registerPlugin(SplitText, CustomEase);
+CustomEase.create("al","0.22, 1, 0.36, 1");
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const hero = document.getElementById("hero"), o = document.getElementById("o"), coin = document.getElementById("coin"), ring = document.getElementById("ring");
+const laneL = document.getElementById("laneL"), laneV = document.getElementById("laneV"), hint = document.getElementById("hint");
+const LAG = 1.1;
+
+// --- trades (illustrative)
+const trades = [
+  {s:"BUY",t:"NVDA",q:"12.00",p:"181.40",fq:"1.20",fp:"181.43",lag:"1.1s"},
+  {s:"BUY",t:"TSLA",q:"4.00",p:"412.10",fq:"0.40",fp:"412.18",lag:"1.2s"},
+  {s:"SELL",t:"NVDA",q:"6.00",p:"183.02",fq:"0.60",fp:"182.99",lag:"1.1s"},
+  {s:"BUY",t:"AAPL",q:"20.00",p:"231.90",skip:"Pool +1.6% vs Chainlink price"},
+  {s:"BUY",t:"MSFT",q:"3.00",p:"507.30",fq:"0.30",fp:"507.36",lag:"1.3s"},
+];
+let ti = 0;
+const fillHTML = (side, html) => { const el = document.createElement("span"); el.className = "fill"; el.innerHTML = html; side.prepend(el); return el; };
+function pushTape(lane, el){
+  const items = [...lane.children];
+  if (reduce){ return; }
+  const w=el.offsetWidth+44;
+  gsap.killTweensOf(items);
+  gsap.set(items,{x:0});
+  gsap.fromTo(items,{x:-w},{x:0,duration:.75,ease:"al"});
+  gsap.fromTo(el,{opacity:0},{opacity:1,duration:.5,delay:.15});
+  if (items.length>8) items.slice(8).forEach(n=>n.remove());
+}
+function leaderFill(tr){
+  const el = fillHTML(laneL, `<span class="side-b">${tr.s}</span> ${tr.t} <span>${tr.q} @ ${tr.p}</span>`);
+  pushTape(laneL, el);
+}
+function vaultFill(tr){
+  const el = tr.skip
+    ? fillHTML(laneV, `<span class="tag" style="background:var(--butter)">Skipped</span> ${tr.t} <span>${tr.skip}</span>`)
+    : fillHTML(laneV, `<span class="tag" style="background:var(--volt)">Copied</span> <span class="side-b">${tr.s}</span> ${tr.t} <span>${tr.fq} @ ${tr.fp}</span> <span class="lag">+${tr.lag}</span>`);
+  pushTape(laneV, el);
+}
+
+// --- ring follows the coin, one second behind
+const lean = {x:0,y:0};
+const coinX = gsap.quickTo(coin,"x",{duration:.45,ease:"power3"}), coinY = gsap.quickTo(coin,"y",{duration:.45,ease:"power3"});
+const ringX = gsap.quickTo(ring,"x",{duration:LAG,ease:"power2.out"}), ringY = gsap.quickTo(ring,"y",{duration:LAG,ease:"power2.out"});
+const restRing = () => { const s = o.offsetWidth; return {x: s*.46, y: s*.42}; };
+function setRest(){ const r = restRing(); gsap.set(ring,{x:r.x,y:r.y}); }
+
+// trail ghosts dropped behind the ring
+const ghosts = [];
+for (let i=0;i<14;i++){ const g=document.createElement("span"); g.className="ghost"; o.appendChild(g); ghosts.push(g); }
+let gi=0, lastG=0;
+function dropGhost(){
+  const now=performance.now(); if(now-lastG<70) return; lastG=now;
+  const g=ghosts[gi++%ghosts.length], s=o.offsetWidth;
+  const rx=gsap.getProperty(ring,"x"), ry=gsap.getProperty(ring,"y");
+  gsap.killTweensOf(g);
+  gsap.fromTo(g,{left:rx+s/2,top:ry+s/2,opacity:.55,scale:1},{opacity:0,scale:.3,duration:1.1,ease:"power1.out"});
+}
+
+let pointerActive=false, idleTimer=null;
+function onMove(e){
+  if (reduce) return;
+  const r=o.getBoundingClientRect(), cx=r.left+r.width/2, cy=r.top+r.height/2, s=r.width;
+  const dx=e.clientX-cx, dy=e.clientY-cy, dist=Math.hypot(dx,dy)||1;
+  const max=s*.3, k=Math.min(1,dist/(s*6));
+  lean.x=dx/dist*max*k; lean.y=dy/dist*max*k;
+  coinX(lean.x); coinY(lean.y);
+  const rr=restRing(); ringX(lean.x+rr.x); ringY(lean.y+rr.y);
+  if(!pointerActive){ pointerActive=true; gsap.to(hint,{opacity:0,duration:.4}); }
+  clearTimeout(idleTimer); idleTimer=setTimeout(()=>{pointerActive=false; coinX(0);coinY(0); const rr=restRing(); ringX(rr.x); ringY(rr.y);},2600);
+}
+gsap.ticker.add(()=>{ if(!reduce){ const d=Math.hypot(gsap.getProperty(ring,"x")-gsap.getProperty(coin,"x")-restRing().x, gsap.getProperty(ring,"y")-gsap.getProperty(coin,"y")-restRing().y); if(d>4) dropGhost(); }});
+
+// --- a trade: the coin hops, the ring repeats it a second later, both tapes log it
+let busy=false;
+function trade(){
+  if (busy) return; busy=true;
+  const tr=trades[ti++%trades.length], s=o.offsetWidth, rr=restRing();
+  const tl=gsap.timeline({onComplete:()=>busy=false});
+  tl.to(coin,{scaleX:1.14,scaleY:.86,duration:.12,ease:"power2.in"})
+    .to(coin,{y:lean.y-s*.62,scaleX:.92,scaleY:1.08,duration:.32,ease:"power2.out"})
+    .to(coin,{y:lean.y,scaleX:1,scaleY:1,duration:.5,ease:"bounce.out"})
+    .add(()=>leaderFill(tr),.1);
+  if (tr.skip){
+    tl.to(ring,{x:rr.x+lean.x-s*.06,duration:.08,yoyo:true,repeat:5,ease:"sine.inOut"},LAG+.05)
+      .add(()=>vaultFill(tr),LAG+.05);
+  } else {
+    tl.to(ring,{y:rr.y+lean.y-s*.62,duration:.34,ease:"power2.out"},LAG)
+      .to(ring,{y:rr.y+lean.y,duration:.5,ease:"bounce.out"},LAG+.34)
+      .add(()=>vaultFill(tr),LAG+.1);
+  }
+}
+hero.addEventListener("pointermove",onMove);
+hero.addEventListener("click",e=>{ if(e.target.closest("a,button")) return; trade(); });
+
+// --- film modal
+const modal=document.getElementById("modal");
+document.getElementById("filmBtn").onclick=()=>{modal.classList.add("open");document.getElementById("close").focus();};
+document.getElementById("close").onclick=()=>{modal.classList.remove("open");document.getElementById("filmBtn").focus();};
+addEventListener("keydown",e=>{if(e.key==="Escape")modal.classList.remove("open");});
+
+// --- magnetic primary CTA
+const cta=document.getElementById("cta"), mx=gsap.quickTo(cta,"x",{duration:.5,ease:"power3"}), my=gsap.quickTo(cta,"y",{duration:.5,ease:"power3"});
+cta.addEventListener("pointermove",e=>{const r=cta.getBoundingClientRect(); mx((e.clientX-r.left-r.width/2)*.25); my((e.clientY-r.top-r.height/2)*.35);});
+cta.addEventListener("pointerleave",()=>{mx(0);my(0);});
+
+function placeHint(){ const r=o.getBoundingClientRect(), st=document.querySelector(".stage").getBoundingClientRect(); hint.style.left=(r.left-st.left)+"px"; hint.style.top=(r.top-st.top-30)+"px"; }
+
+// --- intro
+function start(){
+  setRest(); placeHint();
+  if (reduce){ trades.slice(0,4).forEach(tr=>{leaderFill(tr);vaultFill(tr);}); return; }
+  const split1=SplitText.create(".w1",{type:"chars"}), split2=SplitText.create(".w2",{type:"chars"});
+  const chars2=split2.chars.filter(c=>!c.contains(o));
+  const tl=gsap.timeline({defaults:{ease:"al"}});
+  tl.from("nav > *",{y:-14,opacity:0,stagger:.06,duration:.6})
+    .from(".eyebrow span",{opacity:0,y:8,stagger:.08,duration:.5},.1)
+    .from(split1.chars,{yPercent:105,stagger:.035,duration:.9},.15)
+    .from(chars2,{yPercent:105,stagger:.035,duration:.9},.3)
+    .from(coin,{scale:0,duration:.7,ease:"back.out(2.2)"},.75)
+    .from(ring,{x:-o.offsetWidth*1.6,opacity:0,duration:1.1,ease:"power3.out"},1.05)
+    .from(".side p, .ctas",{y:22,opacity:0,stagger:.08,duration:.7},.7)
+    .from(".tapes",{yPercent:100,duration:.8},.9)
+    .from(hint,{opacity:0,duration:.6},1.8)
+    .add(()=>{ document.querySelector("h1").classList.remove("masking"); setRest(); placeHint(); },1.75)
+    .add(()=>{ trade(); auto(); },1.9);
+}
+let autoT=null;
+function auto(){ clearInterval(autoT); autoT=setInterval(()=>{ if(!pointerActive && !document.hidden) trade(); },3800); }
+addEventListener("resize",()=>{setRest();placeHint();});
+(document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(start);
+})();
+</script>
+</body>
+</html>
