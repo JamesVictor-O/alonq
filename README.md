@@ -312,7 +312,12 @@ alonq/
 ├── contracts/
 │   ├── src/                     AlonqReactive, AlonqExecutor, AlonqVault, registries
 │   ├── test/                    Foundry tests (mock Reactive system contract)
-│   └── setup.sh                 installs Solidity libraries
+│   ├── lib/                     forge-std, reactive-lib-omni, OpenZeppelin (git submodules, pinned)
+│   └── setup.sh                 checks out the Solidity libraries
+├── docs/
+│   ├── implementation-plan.md   step-by-step plan from landing page to submission
+│   └── prototypes/              approved HTML prototypes of the landing page
+└── .github/workflows/ci.yml     contracts (fmt, build, test) and web (lint, build) on every push
 ```
 
 ---
@@ -324,7 +329,7 @@ alonq/
 **Requirements:** Node 22+, pnpm 10, Foundry.
 
 ```bash
-git clone https://github.com/JamesVictor-O/alonq.git
+git clone --recurse-submodules https://github.com/JamesVictor-O/alonq.git
 cd alonq
 
 # web app
@@ -333,7 +338,7 @@ cp apps/web/.env.example apps/web/.env.local
 pnpm dev                       # http://localhost:3000
 
 # contracts
-./contracts/setup.sh           # first time: forge-std, reactive-lib-omni, OpenZeppelin
+./contracts/setup.sh           # only if you cloned without --recurse-submodules
 pnpm contracts:build
 pnpm contracts:test
 ```
@@ -360,6 +365,8 @@ Robinhood Chain's testnet isn't a Reactive origin, so development runs on **Reac
 cd contracts && forge test -vvv
 ```
 
+CI runs `forge fmt --check`, `forge build` and `forge test` on every push and pull request, plus lint and build for the web app.
+
 | Test | What it proves |
 |---|---|
 | `test_subscribesPerTokenAndDirection` | One buy and one sell subscription per token per leader, plus the batch-continuation subscription |
@@ -377,15 +384,19 @@ Honest progress, updated as we build.
 | Area | State |
 |---|---|
 | Product spec, brand, UX copy | Done |
-| `AlonqReactive`: subscriptions, trade detection, cooldown, callbacks | Done, tested |
-| `AlonqExecutor`: callback auth, batching | Done; trade valuation in progress |
-| `TokenRegistry`, `LeaderRegistry` | Done |
-| `AlonqVault`: custody, rules, owner controls | Done; sizing, price band and swaps in progress |
-| `AlonqVaultFactory`: vault creation and executor registration | Planned |
-| Self-continuation for large followings | In progress |
-| Stop-loss cron sweep | In progress |
-| Mainnet deployment and proof transactions | Planned |
-| App: landing, discover, copy setup, vault dashboard with copy log | In progress |
+| Landing page | Done |
+| Build and CI: contracts compile, formatted, tested on every push | Done |
+| Copy loop proven on testnets (Base Sepolia → Reactive Lasna → Base Sepolia) | Done: 6 trades copied in 1.0–1.6 s, mean 1.37 s |
+| `AlonqReactive`: filtered subscriptions, venue filter, cooldown, parallel batch callbacks, leader add/remove from registry events, cron stop-loss sweep | Built, tested |
+| `AlonqExecutor`: callback auth, trade valuation, sold fraction, batching with per-vault gas cap, follower lists, sweep | Built, tested |
+| `AlonqVault`: rules, sizing, price band, exposure cap, market-closed rule, stop-loss, sells-only/pause, close and withdraw | Built, tested |
+| `AlonqVaultFactory`: one-transaction create + deposit + rules + follow | Built, tested |
+| `TokenRegistry` (timelock, scaled prices, staleness and oracle-pause checks), `LeaderRegistry` | Built, tested |
+| Uniswap v4 swap adapter and fork tests against Robinhood mainnet | In progress |
+| Deploy scripts, mainnet deployment and proof transactions | Not started |
+| App: discover, leader profile, copy setup, vault dashboard, status, leader studio | Not started |
+
+The order of work and dates are in [docs/implementation-plan.md](docs/implementation-plan.md).
 
 ---
 
