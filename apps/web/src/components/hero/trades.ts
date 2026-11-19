@@ -1,6 +1,6 @@
 /**
  * Illustrative trades for the hero tapes, copied from docs/prototypes/hero.html.
- * Not real data: the tapes are labelled "Simulated preview".
+ * Not real data: the tapes' accessible name calls them a simulated preview.
  */
 
 type Base = {

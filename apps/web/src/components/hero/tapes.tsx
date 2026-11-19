@@ -31,7 +31,7 @@ const prefill: Entry[] = trades
 
 const pad = "px-[clamp(20px,3.2vw,48px)]";
 
-/** Leader and follower-vault tapes. Illustrative data, labelled "Simulated preview". */
+/** Leader and follower-vault tapes. Illustrative data (named as a simulated preview for screen readers). */
 export function Tapes({ ref }: { ref?: Ref<TapesHandle> }) {
   const leader = useRef<LaneHandle>(null);
   const vault = useRef<LaneHandle>(null);
@@ -48,9 +48,6 @@ export function Tapes({ ref }: { ref?: Ref<TapesHandle> }) {
       aria-label="Simulated preview of a leader's trades and a follower vault's copies"
       className="relative z-[3] -mx-[clamp(20px,3.2vw,48px)] border-t-[1.5px] border-forest bg-cream"
     >
-      <span className="absolute -top-[30px] right-[clamp(20px,3.2vw,48px)] font-mono text-[11px] uppercase tracking-[0.09em] text-muted">
-        Simulated preview
-      </span>
       <Tape
         label="Leader"
         dot={<b className="inline-block size-[14px] rounded-full bg-forest" />}
