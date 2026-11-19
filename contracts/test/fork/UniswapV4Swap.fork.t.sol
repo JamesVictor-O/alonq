@@ -94,7 +94,8 @@ contract UniswapV4SwapForkTest is Test {
         // forge-lint: disable-next-line(unsafe-typecast)
         int256 answer = int256(price * 100); // 6 → 8 decimals
         MockFeed feed = new MockFeed(8, answer);
-        TokenRegistry registry = new TokenRegistry(address(this), IERC20Metadata(USDG));
+        TokenRegistry registry =
+            new TokenRegistry(address(this), IERC20Metadata(USDG), new TokenRegistry.Seed[](0));
         registry.propose(NVDA, feed, 1 days, buyRoute, sellRoute);
         vm.warp(block.timestamp + 48 hours);
         feed.set(answer);

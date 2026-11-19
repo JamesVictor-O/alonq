@@ -21,6 +21,15 @@ contract TokenRegistry is Ownable {
         bytes sellRoute; // token → USDG
     }
 
+    /// @notice A token listed at deployment: active from the first block, without the timelock.
+    struct Seed {
+        address token;
+        IAggregatorV3 feed;
+        uint32 staleAfter;
+        bytes buyRoute;
+        bytes sellRoute;
+    }
+
     /// @notice Everything a vault needs to price and trade a token, in one read.
     struct Quote {
         uint256 price; // USDG units per 1 whole token; 0 if the feed has no valid answer
@@ -45,9 +54,16 @@ contract TokenRegistry is Ownable {
     error NotReady();
     error InvalidToken();
 
-    constructor(address owner_, IERC20Metadata usdg_) Ownable(owner_) {
+    /// @param seeds The initial official list, visible on-chain from deployment. Later additions and
+    /// changes wait out the timelock.
+    constructor(address owner_, IERC20Metadata usdg_, Seed[] memory seeds) Ownable(owner_) {
         usdg = usdg_;
         usdgDecimals = usdg_.decimals();
+        for (uint256 i; i < seeds.length; i++) {
+            Seed memory s = seeds[i];
+            _set(s.token, s.feed, s.staleAfter, s.buyRoute, s.sellRoute, true);
+            emit TokenActivated(s.token);
+        }
     }
 
     /// @notice Propose a token (or a change to one). It stays inactive until `activate` after the timelock.
@@ -58,6 +74,19 @@ contract TokenRegistry is Ownable {
         bytes calldata buyRoute,
         bytes calldata sellRoute
     ) external onlyOwner {
+        _set(token, feed, staleAfter, buyRoute, sellRoute, false);
+        pending[token] = block.timestamp + TIMELOCK;
+        emit TokenProposed(token, address(feed), staleAfter, pending[token]);
+    }
+
+    function _set(
+        address token,
+        IAggregatorV3 feed,
+        uint32 staleAfter,
+        bytes memory buyRoute,
+        bytes memory sellRoute,
+        bool active
+    ) internal {
         if (token == address(0) || address(feed) == address(0) || staleAfter == 0) {
             revert InvalidToken();
         }
@@ -67,12 +96,10 @@ contract TokenRegistry is Ownable {
             staleAfter: staleAfter,
             feedDecimals: feed.decimals(),
             tokenDecimals: IERC20Metadata(token).decimals(),
-            active: false,
+            active: active,
             buyRoute: buyRoute,
             sellRoute: sellRoute
         });
-        pending[token] = block.timestamp + TIMELOCK;
-        emit TokenProposed(token, address(feed), staleAfter, pending[token]);
     }
 
     function activate(address token) external onlyOwner {

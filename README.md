@@ -393,7 +393,8 @@ Honest progress, updated as we build.
 | `AlonqVaultFactory`: one-transaction create + deposit + rules + follow | Built, tested |
 | `TokenRegistry` (timelock, scaled prices, staleness and oracle-pause checks), `LeaderRegistry` | Built, tested |
 | `UniswapV4Swap` adapter (PoolManager direct, multi-hop), fork-tested on Robinhood mainnet: 8 real copies in one callback, 2.2M gas | Built, tested |
-| Deploy scripts, mainnet deployment and proof transactions | Not started |
+| Full system live on testnets (Base Sepolia + Lasna): leader auto-subscribed, buys and sells copied in 1.0–1.4 s, price-band skip shown | Done |
+| Mainnet deployment and proof transactions | Not started (needs Chainlink feed addresses, REACT, Robinhood ETH) |
 | App: discover, leader profile, copy setup, vault dashboard, status, leader studio | Not started |
 
 The order of work and dates are in [docs/implementation-plan.md](docs/implementation-plan.md).

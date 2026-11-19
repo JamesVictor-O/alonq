@@ -2,6 +2,7 @@
 pragma solidity ^0.8.29;
 
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import { IERC20Permit } from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Permit.sol";
 import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import { Clones } from "@openzeppelin/contracts/proxy/Clones.sol";
 import { Rules } from "./libraries/AlonqTypes.sol";
@@ -43,6 +44,28 @@ contract AlonqVaultFactory {
         external
         returns (address vault)
     {
+        return _create(leader, rules, deposit);
+    }
+
+    /// @notice createVault in one signature-plus-transaction: an EIP-2612 USDG permit (owner = caller,
+    /// spender = this factory, value = `deposit`) replaces the separate approval.
+    /// @dev The permit is tried, not required: if it was front-run (the nonce is spent and the allowance is
+    /// already set) the transfer still succeeds; if there's no allowance, the transfer reverts.
+    function createVaultWithPermit(
+        address leader,
+        Rules calldata rules,
+        uint256 deposit,
+        uint256 deadline,
+        uint8 v,
+        bytes32 r,
+        bytes32 s
+    ) external returns (address vault) {
+        try IERC20Permit(address(USDG)).permit(msg.sender, address(this), deposit, deadline, v, r, s) { }
+            catch { }
+        return _create(leader, rules, deposit);
+    }
+
+    function _create(address leader, Rules calldata rules, uint256 deposit) internal returns (address vault) {
         vault = Clones.clone(IMPLEMENTATION);
         EXECUTOR.registerVault(vault);
         if (deposit > 0) USDG.safeTransferFrom(msg.sender, vault, deposit);

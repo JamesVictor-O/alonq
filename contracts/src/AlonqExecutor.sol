@@ -173,6 +173,12 @@ contract AlonqExecutor is AbstractCallback {
         _coverDebt();
     }
 
+    /// @notice Return spare ETH (the operator's callback-fee balance; no user funds live here).
+    function withdrawFees(address payable to, uint256 amount) external {
+        if (msg.sender != DEPLOYER) revert OnlyDeployer();
+        _pay(to, amount);
+    }
+
     // ================================================================================== views
 
     function followerCount(address leader) external view returns (uint256) {

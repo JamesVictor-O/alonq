@@ -248,6 +248,11 @@ contract AlonqReactive is AbstractReactive {
         _coverDebt();
     }
 
+    /// @notice Return spare REACT (the operator's fee balance; no user funds live here).
+    function withdrawFees(address payable to, uint256 amount) external onlyOwner {
+        _pay(to, amount);
+    }
+
     function leaders() external view returns (address[] memory) {
         return leaderList;
     }

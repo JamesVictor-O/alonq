@@ -180,6 +180,16 @@ contract AlonqReactiveTest is Fixture {
         rc.react(_transferLog(address(nvda), address(swap), leader, 1e18));
     }
 
+    function test_ownerCanWithdrawSpareReact() public {
+        vm.deal(address(rc), 2 ether);
+        address payable to = payable(makeAddr("treasury"));
+        rc.withdrawFees(to, 1.5 ether);
+        assertEq(to.balance, 1.5 ether);
+        vm.prank(makeAddr("stranger"));
+        vm.expectRevert(AlonqReactive.NotOwner.selector);
+        rc.withdrawFees(to, 0.1 ether);
+    }
+
     function test_onlyOwnerManagesLeadersVenuesAndTokens() public {
         address stranger = makeAddr("stranger");
         vm.startPrank(stranger);

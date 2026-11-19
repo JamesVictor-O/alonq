@@ -142,6 +142,17 @@ contract AlonqExecutorTest is Fixture {
         executor.setFactory(makeAddr("other"));
     }
 
+    // ================================================================================== fees
+
+    function test_deployerCanWithdrawSpareCallbackFees() public {
+        address payable to = payable(makeAddr("treasury"));
+        executor.withdrawFees(to, 0.4 ether);
+        assertEq(to.balance, 0.4 ether);
+        vm.prank(makeAddr("stranger"));
+        vm.expectRevert(AlonqExecutor.OnlyDeployer.selector);
+        executor.withdrawFees(to, 0.1 ether);
+    }
+
     // ================================================================================== sweeps
 
     function test_sweepContinuesPastOneBatch() public {

@@ -168,7 +168,16 @@ Originally: One small internal library or contract, `AlonqSwap`, behind an inter
 - Fork tests against Robinhood mainnet with the real pools and feeds from 1.3.
 - Invariants: the owner can always withdraw everything; the executor can never move funds out of a vault except into a swap whose output returns to the vault.
 
-**2.9 Deploy scripts.** `forge script` for dev (Lasna + Base Sepolia) and mainnet (1597 + 4663), writing `contracts/deployments/<network>.json`. The web app reads its addresses from these files (replacing the `NEXT_PUBLIC_*` address variables), and ABIs are generated from the build (`wagmi generate`).
+**2.9 Deploy scripts.** ✅ Dev system live 20 Nov on Base Sepolia + Lasna (addresses in `contracts/deployments/dev-base-sepolia-lasna.json` and `dev-vaults.json`). End-to-end on live networks, with no manual step after deploy:
+- The leader listed; **Reactive subscribed to their trades by itself** (from `LeaderListed`) and learned the 2 followers (from `FollowerCountChanged`) within ~3 s.
+- Leader bought $300 NVDA → **both vaults copied $25 in 1.0 s**, one callback (`0xaf3135a9…8c7f`).
+- Leader sold half → **both vaults sold exactly half in 1.4 s** (`0xea72443a…5ab4`).
+- Pool pushed 0.8% above the reference → **vault A (1% band) copied, vault B (0.5% band) skipped with PriceBand**, same callback, 1.0 s (`0xc54c85a2…5e03`).
+- Fees for the whole run (1 listing, 2 follows, 4 trades): 0.135 lREACT (~0.019 per event handled) and 0.0000093 ETH of callbacks.
+- Found and fixed a bug in `DevSetup` (not in the contracts): `Rules memory b = a` aliased the struct, so both vaults got the 0.5% band; vault A was reset with `setRules`.
+
+Built:  `DeployBase` (shared two-chain core deploy with reactive-address prediction), `DeployDev` (Base Sepolia + Lasna with mocks), `DevSetup` (leader lists, two follower vaults), `DevTrade` (buy, sell, pump/calm the pool, refresh feeds). Runbook: [dev-deployment.md](dev-deployment.md). The full deploy simulates cleanly against the real RPCs (≈1.44 lREACT and ≈0.0022 Base Sepolia ETH including funding). Also added: `TokenRegistry` takes an initial token list at deployment (active immediately; later changes keep the 48h timelock), and owner/deployer `withdrawFees` on `AlonqReactive` and `AlonqExecutor` so spare REACT/ETH can be recovered. Cron emitter `0x…00fffFfF` confirmed to exist on Lasna. Mainnet script waits on the Chainlink feed addresses.
+Originally: `forge script` for dev (Lasna + Base Sepolia) and mainnet (1597 + 4663), writing `contracts/deployments/<network>.json`. The web app reads its addresses from these files (replacing the `NEXT_PUBLIC_*` address variables), and ABIs are generated from the build (`wagmi generate`).
 
 Done when (Phase 2): the full loop runs on Lasna + Base Sepolia with the real contracts — buy, sell, each skip type, stop-loss — and all tests are green.
 
@@ -203,6 +212,8 @@ Routes in `apps/web`, built in demo-priority order. Each screen uses the landing
 **5.1 App shell and data layer.** `/app` layout, wallet connect (RainbowKit, already configured; add the region check and one-time risk notice), TanStack Query hooks against the indexer, generated contract hooks. A real `NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID` (removes today's console noise).
 **5.2 Vault dashboard (`/app/vault`).** Value, P&L, copy gap, positions, and the copy log with the PRD §13 wording, lag and explorer links. Pause, resume, close and withdraw. *The demo's centrepiece.*
 **5.3 Copy setup (sheet from a leader).** Amount (minimum $20, ETH gas note), rules as editable sentences with defaults (10% up to $25, band 1%, 40% per stock, stop at −20%, market closed: skip), review and sign: one factory transaction, plus an approval if needed.
+*Status (19 Nov):* the follow flow is live at `/app`: connect → network → eligibility (geo header + attestation) → leader → deposit (balances, gas note, testnet USDG mint) → rules as sentences → review and sign. `AlonqVaultFactory.createVaultWithPermit` makes it one signature plus one transaction where USDG supports EIP-2612; otherwise the app falls back to an exact approval plus `createVault`. Tested end to end in a browser against a Base Sepolia fork. The live dev factory predates the permit path, so it uses the fallback until the next dev redeploy.
+
 **5.4 Discover (`/app/leaders`).** Leader cards ranked by 30-day return; sort and filter. Indexer numbers only.
 **5.5 Leader profile (`/app/leaders/[address]`).** Equity curve, holdings, trade history with links, fee, and the "$100 copied for 30 days" figure. For the hackathon, compute it by replaying the leader's indexed trades through the default rules with historical prices; a full oracle-round backtest is v1.
 **5.6 Status (`/status`).** Reactive contract and executor balances, last callback, median lag, open debt. Public.

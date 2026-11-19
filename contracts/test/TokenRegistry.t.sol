@@ -20,7 +20,7 @@ contract TokenRegistryTest is Test {
         usdg = new MockERC20("USDG", "USDG", 6);
         nvda = new MockStockToken("NVDA", "NVDA");
         feed = new MockFeed(8, 181.4e8);
-        reg = new TokenRegistry(address(this), IERC20Metadata(address(usdg)));
+        reg = new TokenRegistry(address(this), IERC20Metadata(address(usdg)), new TokenRegistry.Seed[](0));
     }
 
     function _listNvda() internal {
@@ -40,6 +40,16 @@ contract TokenRegistryTest is Test {
         vm.warp(block.timestamp + 1);
         reg.activate(address(nvda));
         assertTrue(reg.isActive(address(nvda)));
+    }
+
+    function test_seededTokensAreActiveFromDeployment() public {
+        TokenRegistry.Seed[] memory seeds = new TokenRegistry.Seed[](1);
+        seeds[0] = TokenRegistry.Seed(address(nvda), feed, 15 minutes, hex"01", hex"02");
+        TokenRegistry seeded = new TokenRegistry(address(this), IERC20Metadata(address(usdg)), seeds);
+        assertTrue(seeded.isActive(address(nvda)));
+        assertEq(seeded.quote(address(nvda)).price, 181.4e6);
+        assertEq(seeded.pending(address(nvda)), 0, "no timelock for the initial list");
+        assertEq(seeded.allTokens().length, 1);
     }
 
     function test_unproposedTokenCannotBeActivated() public {

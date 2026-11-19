@@ -70,7 +70,8 @@ abstract contract Fixture is Test {
         nvda.mint(address(swap), 100_000e18);
         tsla.mint(address(swap), 100_000e18);
 
-        registry = new TokenRegistry(address(this), IERC20Metadata(address(usdg)));
+        registry =
+            new TokenRegistry(address(this), IERC20Metadata(address(usdg)), new TokenRegistry.Seed[](0));
         registry.propose(address(nvda), nvdaFeed, 15 minutes, "", "");
         registry.propose(address(tsla), tslaFeed, 15 minutes, "", "");
         vm.warp(block.timestamp + registry.TIMELOCK());
