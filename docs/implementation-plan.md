@@ -114,7 +114,7 @@ Answered from the Reactive docs on 19 Nov (dev.reactive.network: origins-and-des
 
 Order matters: registry and swap first, then the vault that uses them, then the factory and executor around it.
 
-**Progress, 20 Nov:** 2.1, 2.2, 2.4–2.7 built; 2.8 unit and integration tests done (**76 tests passing**, zero warnings, all contracts well under the 24 KB size limit: vault 11.6 KB). Remaining: **2.3 the real Uniswap v4 adapter**, the **fork tests** against Robinhood mainnet (2.8), and the **deploy scripts** (2.9). The swap adapter is behind `IAlonqSwap`; tests use `MockSwap`, which lets the pool price drift from the reference to exercise the band.
+**Progress, 20 Nov:** 2.1, 2.2, 2.4–2.7 built; 2.8 unit and integration tests done (**76 tests passing**, zero warnings, all contracts well under the 24 KB size limit: vault 11.6 KB). Remaining after 2.3 (done, see below): the **deploy scripts** (2.9) and the Chainlink feed addresses. The swap adapter is behind `IAlonqSwap`; tests use `MockSwap`, which lets the pool price drift from the reference to exercise the band.
 
 What changed from the original design while building it:
 - Vaults are minimal-proxy clones; protocol settings (executor, registry, USDG, swap adapter, minimum trade) are immutables of the implementation, so no vault can be pointed elsewhere.
@@ -130,7 +130,12 @@ What changed from the original design while building it:
 **2.2 TokenRegistry.** Add the pool route per token (from 1.3). Make `price()` return the price scaled to USDG's decimals, using the feed's `decimals()`. Keep the 48h timelock and instant deactivation.
 **Note the timelock:** mainnet tokens must be *proposed* at least 48h before the first mainnet copy. Deploy the mainnet registry and propose the first five tokens early in Phase 3 (or at the end of Phase 2).
 
-**2.3 Swap adapter.** One small internal library or contract, `AlonqSwap`, behind an interface: `swapExactIn(tokenIn, tokenOut, amountIn, minOut, route) → amountOut`. Implement only the venue 1.3 chose (v3 `SwapRouter02` or v4 via the Universal Router). Exact-amount approvals, output always sent to the vault.
+**2.3 Swap adapter.** ✅ Done 20 Nov: `UniswapV4Swap` calls the v4 PoolManager directly (unlock → swap each hop → settle → take), no router or Permit2; a route is `abi.encode(PoolKey[])`. Fork-tested against Robinhood mainnet (`test/fork/`, runs when `ROBINHOOD_RPC` is set):
+- **NVDA liquidity is mostly against native ETH**, not USDG (707 NVDA v4 pools; the deepest is ETH/NVDA 0.05%). Quoted on 20 Nov, $25: direct USDG/NVDA (0.3%) round trip costs 0.70%; **USDG → ETH (0.05%) → NVDA (0.05%) costs 0.26%**. At $1,000: 0.87% vs 0.58%. Default route for NVDA: through ETH, both ways. The registry keeps separate buy and sell routes, so each token can use its best path per direction; pick them per token with `quoteExactInput` before seeding mainnet.
+- Pool keys used: USDG/ETH `(0x0, USDG, 500, 10, no hooks)`, ETH/NVDA `(0x0, NVDA, 500, 10, no hooks)`.
+- **Real gas:** one callback copying a buy into 8 vaults used **2.22M** (limit 3.2M); 8 sells 1.39M. About 270k per vault buy against the 350k per-vault cap.
+- Still open: **Chainlink feed addresses** for the Stock Tokens on Robinhood Chain (the fork test uses a mock feed at the pool price).
+Originally: One small internal library or contract, `AlonqSwap`, behind an interface: `swapExactIn(tokenIn, tokenOut, amountIn, minOut, route) → amountOut`. Implement only the venue 1.3 chose (v3 `SwapRouter02` or v4 via the Universal Router). Exact-amount approvals, output always sent to the vault.
 
 **2.4 Vault: the copy logic (PRD §11).**
 - `copyBuy(token, leaderNotional, tradeId)`: skip if paused, stopped, token inactive, market closed (with `closedMode` 0), target below `minTrade`, exposure above `maxTokenBps`; otherwise swap USDG → token with `minOut` from the Chainlink price and `bandBps`. A swap that reverts on the band becomes a `PriceBand` skip.

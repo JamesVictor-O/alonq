@@ -392,7 +392,7 @@ Honest progress, updated as we build.
 | `AlonqVault`: rules, sizing, price band, exposure cap, market-closed rule, stop-loss, sells-only/pause, close and withdraw | Built, tested |
 | `AlonqVaultFactory`: one-transaction create + deposit + rules + follow | Built, tested |
 | `TokenRegistry` (timelock, scaled prices, staleness and oracle-pause checks), `LeaderRegistry` | Built, tested |
-| Uniswap v4 swap adapter and fork tests against Robinhood mainnet | In progress |
+| `UniswapV4Swap` adapter (PoolManager direct, multi-hop), fork-tested on Robinhood mainnet: 8 real copies in one callback, 2.2M gas | Built, tested |
 | Deploy scripts, mainnet deployment and proof transactions | Not started |
 | App: discover, leader profile, copy setup, vault dashboard, status, leader studio | Not started |
 
