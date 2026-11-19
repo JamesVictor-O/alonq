@@ -1,5 +1,6 @@
 import { twMerge } from "tailwind-merge";
 import { LAUNCH_HREF, PillArrow, primaryPill } from "@/components/site/nav";
+import { LaunchButton } from "@/components/launch-button";
 import { ClosingTitle } from "./closing-title";
 
 /**
@@ -15,12 +16,12 @@ export function Closing() {
           Pick a trader. Set your rules. Your vault handles the rest, and your keys never leave you.
         </p>
         <div className="flex flex-wrap items-center gap-[22px]">
-          <a href={LAUNCH_HREF} className={twMerge(primaryPill, "bg-volt text-forest")}>
+          <LaunchButton href={LAUNCH_HREF} className={twMerge(primaryPill, "bg-volt text-forest")}>
             Start following <PillArrow />
-          </a>
-          <a href={LAUNCH_HREF} className={twMerge(primaryPill, "border-[1.5px] border-lilac bg-transparent text-cream")}>
+          </LaunchButton>
+          <LaunchButton href={LAUNCH_HREF} className={twMerge(primaryPill, "border-[1.5px] border-lilac bg-transparent text-cream")}>
             Become a leader
-          </a>
+          </LaunchButton>
         </div>
       </div>
     </section>

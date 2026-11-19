@@ -20,6 +20,11 @@
   --color-up: #1d7a4c;
   --color-down: #b83a16;
 
+  /* App (dashboard) surfaces: white cards on a light, slightly warm canvas. */
+  --color-canvas: #f3f3ef;
+  --color-card: #ffffff;
+  --color-hairline: #e8e7e0;
+
   --font-display: var(--font-bricolage), ui-sans-serif, system-ui, sans-serif;
   --font-sans: var(--font-instrument), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-jetbrains), ui-monospace, monospace;

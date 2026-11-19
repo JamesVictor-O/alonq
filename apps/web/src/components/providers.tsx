@@ -6,6 +6,7 @@ import { WagmiProvider } from "wagmi";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RainbowKitProvider, lightTheme } from "@rainbow-me/rainbowkit";
 import { wagmiConfig } from "@/lib/wagmi";
+import { appChains } from "@/config/chains";
 import { SmoothScroll } from "@/components/motion/smooth-scroll";
 
 // Wallet modal themed to the brand: flat, no shadows, forest and volt.
@@ -35,7 +36,7 @@ export function Providers({ children }: { children: ReactNode }) {
   return (
     <WagmiProvider config={wagmiConfig}>
       <QueryClientProvider client={queryClient}>
-        <RainbowKitProvider theme={theme} modalSize="compact">
+        <RainbowKitProvider theme={theme} modalSize="compact" initialChain={appChains[0]}>
           <SmoothScroll />
           {children}
         </RainbowKitProvider>

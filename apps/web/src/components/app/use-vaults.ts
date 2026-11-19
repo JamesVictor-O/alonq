@@ -1,0 +1,124 @@
+"use client";
+
+import { useReadContract, useReadContracts } from "wagmi";
+import type { Address } from "viem";
+import { appChains } from "@/config/chains";
+import { alonq } from "@/config/contracts";
+import { erc20Abi, factoryAbi, leaderRegistryAbi, tokenRegistryAbi, usdgAbi, vaultAbi } from "@/config/abis";
+import type { Rules } from "./start/rules-form";
+
+/** Reads always go to the app's chain, so the dashboard works while the wallet sits on another network. */
+export const chainId = appChains[0].id;
+
+export type Position = { token: Address; symbol: string; amount: bigint; decimals: number; price: bigint; value: bigint; fresh: boolean };
+export type VaultView = {
+  address: Address;
+  leader: Address;
+  leaderName: string;
+  leaderHandle: string;
+  mode: 0 | 1 | 2; // Active, SellsOnly, Paused
+  stopped: boolean;
+  netDeposits: bigint;
+  value: bigint;
+  cash: bigint;
+  rules: Rules;
+  positions: Position[];
+};
+
+const FIELDS = ["leader", "mode", "stopped", "netDeposits", "vaultValue", "positions", "rules"] as const;
+
+/** Every vault the owner has, with leader names and priced positions. Three batched rounds of reads. */
+export function useVaults(owner: Address | undefined) {
+  const list = useReadContract({
+    chainId,
+    address: alonq.vaultFactory,
+    abi: factoryAbi,
+    functionName: "vaultsOf",
+    args: owner ? [owner] : undefined,
+    query: { enabled: !!owner },
+  });
+  const vaults = list.data ?? [];
+
+  const base = useReadContracts({
+    contracts: vaults.flatMap((v) => [
+      ...FIELDS.map((f) => ({ chainId, address: v, abi: vaultAbi, functionName: f }) as const),
+      { chainId, address: alonq.usdg, abi: usdgAbi, functionName: "balanceOf", args: [v] } as const,
+    ]),
+    query: { enabled: vaults.length > 0 },
+  });
+  const per = FIELDS.length + 1;
+  const row = (i: number) => base.data?.slice(i * per, (i + 1) * per).map((r) => r.result);
+
+  // Leaders, then each position's balance, symbol and quote.
+  const held = vaults.flatMap((v, i) => ((row(i)?.[5] as Address[] | undefined) ?? []).map((t) => [v, t] as const));
+  const detail = useReadContracts({
+    contracts: [
+      ...vaults.map((_, i) => ({ chainId, address: alonq.leaderRegistry, abi: leaderRegistryAbi, functionName: "leaders", args: [row(i)?.[0] as Address] }) as const),
+      ...held.flatMap(([v, t]) => [
+        { chainId, address: t, abi: erc20Abi, functionName: "balanceOf", args: [v] } as const,
+        { chainId, address: t, abi: erc20Abi, functionName: "symbol" } as const,
+        { chainId, address: alonq.tokenRegistry, abi: tokenRegistryAbi, functionName: "quote", args: [t] } as const,
+      ]),
+    ],
+    query: { enabled: !!base.data },
+  });
+
+  const data: VaultView[] | undefined =
+    base.data && detail.data
+      ? vaults.map((address, i) => {
+          const r = row(i)!;
+          const leaderInfo = detail.data![i]?.result as readonly [string, string, number, boolean] | undefined;
+          const positions = held
+            .map(([v, token], j) => ({ v, token, j }))
+            .filter((p) => p.v === address)
+            .map(({ token, j }) => {
+              const k = vaults.length + j * 3;
+              const amount = (detail.data![k]?.result as bigint | undefined) ?? 0n;
+              const q = detail.data![k + 2]?.result as { price: bigint; fresh: boolean; decimals: number } | undefined;
+              const decimals = q?.decimals ?? 18;
+              const price = q?.price ?? 0n;
+              return {
+                token,
+                symbol: (detail.data![k + 1]?.result as string | undefined) ?? "?",
+                amount,
+                decimals,
+                price,
+                value: (amount * price) / 10n ** BigInt(decimals),
+                fresh: q?.fresh ?? false,
+              };
+            })
+            .filter((p) => p.amount > 0n);
+          return {
+            address,
+            leader: r[0] as Address,
+            leaderName: leaderInfo?.[0] ?? "",
+            leaderHandle: leaderInfo?.[1] ?? "",
+            mode: Number(r[1] ?? 0) as 0 | 1 | 2,
+            stopped: Boolean(r[2]),
+            netDeposits: (r[3] as bigint | undefined) ?? 0n,
+            value: (r[4] as bigint | undefined) ?? 0n,
+            rules: r[6] as Rules,
+            cash: (r[7] as bigint | undefined) ?? 0n,
+            positions,
+          };
+        })
+      : vaults.length === 0 && list.isSuccess
+        ? []
+        : undefined;
+
+  const refetch = async () => {
+    await list.refetch();
+    await base.refetch();
+    await detail.refetch();
+  };
+  return { data, isLoading: !data && (list.isLoading || base.isLoading || detail.isLoading), refetch };
+}
+
+/** Totals across vaults: value, net deposits, profit and its percentage. */
+export function totals(vaults: VaultView[] | undefined) {
+  const value = vaults?.reduce((a, v) => a + v.value, 0n) ?? 0n;
+  const deposits = vaults?.reduce((a, v) => a + v.netDeposits, 0n) ?? 0n;
+  const pnl = value - deposits;
+  const pct = deposits > 0n ? Number((pnl * 1_000_000n) / deposits) / 10_000 : 0;
+  return { value, deposits, pnl, pct };
+}

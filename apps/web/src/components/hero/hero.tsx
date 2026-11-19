@@ -3,6 +3,7 @@
 import { useRef, type MouseEvent, type ReactNode } from "react";
 import { gsap, useGSAP, SplitText, motionOK } from "@/lib/gsap";
 import { LAUNCH_HREF, PillArrow, primaryPill } from "@/components/site/nav";
+import { LaunchButton } from "@/components/launch-button";
 import { Headline } from "./headline";
 import { Tapes, type TapesHandle } from "./tapes";
 import { FilmButton } from "./film-modal";
@@ -151,9 +152,9 @@ export function Hero({ nav }: { nav: ReactNode }) {
           </p>
           <div data-intro="side" className="flex flex-wrap items-center gap-[22px]">
             <Magnetic>
-              <a href={LAUNCH_HREF} className={primaryPill}>
+              <LaunchButton href={LAUNCH_HREF} className={primaryPill}>
                 Start following <PillArrow />
-              </a>
+              </LaunchButton>
             </Magnetic>
             <FilmButton />
           </div>

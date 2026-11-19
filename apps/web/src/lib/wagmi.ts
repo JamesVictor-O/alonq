@@ -1,6 +1,5 @@
 import { connectorsForWallets } from "@rainbow-me/rainbowkit";
 import {
-  injectedWallet,
   metaMaskWallet,
   rabbyWallet,
   rainbowWallet,
@@ -11,8 +10,13 @@ import { appChains } from "@/config/chains";
 
 // An explicit wallet list (rather than getDefaultConfig) keeps the bundle lean and avoids
 // connectors we don't need. Add Robinhood Wallet here once it ships a RainbowKit connector.
+//
+// No generic injectedWallet ("Browser Wallet"): it takes whatever owns window.ethereum, and Phantom claims
+// that slot (and isMetaMask) when it's installed, so the user picks one wallet and another opens. Installed
+// extensions are listed by name instead, through EIP-6963 (wagmi's multiInjectedProviderDiscovery, on by
+// default), and RainbowKit routes the MetaMask entry to the extension that announces io.metamask.
 const connectors = connectorsForWallets(
-  [{ groupName: "Wallets", wallets: [metaMaskWallet, rabbyWallet, rainbowWallet, walletConnectWallet, injectedWallet] }],
+  [{ groupName: "Wallets", wallets: [metaMaskWallet, rabbyWallet, rainbowWallet, walletConnectWallet] }],
   {
     appName: "ALONQ",
     appDescription: "Keyless copy trading for tokenized stocks",

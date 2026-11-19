@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Lockup } from "@/components/brand/logo";
+import { LaunchButton } from "@/components/launch-button";
 
 const links = [
   { href: "#problem", label: "Problem" },
@@ -48,9 +49,9 @@ export function Nav() {
           </a>
         ))}
       </div>
-      <a data-intro="nav" href={LAUNCH_HREF} className={primaryPill}>
+      <LaunchButton data-intro="nav" href={LAUNCH_HREF} className={primaryPill}>
         Launch app <PillArrow />
-      </a>
+      </LaunchButton>
     </nav>
   );
 }
