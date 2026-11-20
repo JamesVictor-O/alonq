@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ethUsdFromPool, isContractCode, poolLiquidityUsd, price0in1, tokenPriceInQuote, tradeFromSwap } from "./pricing";
+import { ethUsdFromPool, isContractCode, markPrice, poolLiquidityUsd, price0in1, tokenPriceInQuote, tradeFromSwap } from "./pricing";
 
 /** sqrtPriceX96 for a human price of currency0 in currency1. */
 const sqrtFor = (p01: number, d0: number, d1: number) => BigInt(Math.round(Math.sqrt(p01 / 10 ** (d0 - d1)) * 2 ** 96));
@@ -53,5 +53,22 @@ describe("isContractCode", () => {
     expect(isContractCode(undefined)).toBe(false);
     expect(isContractCode("0xef0100" + "ab".repeat(20))).toBe(false);
     expect(isContractCode("0x6080604052")).toBe(true);
+  });
+});
+
+describe("markPrice", () => {
+  it("uses the pool price when the pool still has liquidity and agrees with the fill", () => {
+    expect(markPrice(160, 10n, 158)).toBe(160);
+  });
+  it("falls back to the fill price when the swap emptied the in-range liquidity", () => {
+    expect(markPrice(3.4e50, 0n, 158.55)).toBe(158.55);
+  });
+  it("falls back to the fill price when the pool price is far off the fill", () => {
+    expect(markPrice(1_000, 10n, 158)).toBe(158);
+    expect(markPrice(10, 10n, 158)).toBe(158);
+  });
+  it("has no price without liquidity or a fill", () => {
+    expect(markPrice(3.4e50, 0n, null)).toBeNull();
+    expect(markPrice(160, 10n, null)).toBe(160);
   });
 });

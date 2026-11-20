@@ -11,14 +11,9 @@ import { vaultAbi } from "@/config/abis";
 import { fmtUsd, shortAddr } from "@/lib/format";
 import { rulesText } from "../rules-text";
 import { chainId, type VaultView } from "../use-vaults";
+import { LeaderTile, vaultStatus } from "../vault-status";
 
 const explorer = appChains[0].blockExplorers?.default.url ?? "";
-const MODES = [
-  { label: "Copying", cls: "bg-volt/50 text-forest" },
-  { label: "Sells only", cls: "bg-butter/50 text-forest" },
-  { label: "Paused", cls: "bg-canvas text-muted" },
-];
-const tile = ["bg-volt", "bg-lilac", "bg-butter", "bg-mist"];
 
 export function VaultCard({ vault: v, onChanged }: { vault: VaultView; onChanged: () => Promise<void> }) {
   const config = useConfig();
@@ -29,11 +24,7 @@ export function VaultCard({ vault: v, onChanged }: { vault: VaultView; onChanged
   const pnl = v.value - v.netDeposits;
   const pct = v.netDeposits > 0n ? Number((pnl * 1_000_000n) / v.netDeposits) / 10_000 : 0;
   const closed = v.value === 0n && v.netDeposits === 0n;
-  const mode = v.stopped
-    ? { label: "Stopped", cls: "bg-persimmon/15 text-persimmon-ink" }
-    : closed
-      ? { label: "Closed", cls: "bg-canvas text-muted" }
-      : MODES[v.mode];
+  const mode = vaultStatus(v);
   const canWrite = walletChain === chainId;
 
   async function run(label: "pause" | "resume" | "close", tx: () => Promise<`0x${string}`>) {
@@ -57,14 +48,7 @@ export function VaultCard({ vault: v, onChanged }: { vault: VaultView; onChanged
   return (
     <article className="rounded-[24px] bg-card p-5 sm:p-7">
       <header className="flex flex-wrap items-start gap-4">
-        <span
-          className={twMerge(
-            "grid size-12 shrink-0 place-items-center rounded-2xl text-[18px] font-semibold",
-            tile[parseInt(v.leader.slice(2, 4), 16) % tile.length],
-          )}
-        >
-          {(v.leaderName || "?").slice(0, 1).toUpperCase()}
-        </span>
+        <LeaderTile vault={v} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="m-0 text-[19px] font-semibold">{v.leaderName || shortAddr(v.leader)}</h3>

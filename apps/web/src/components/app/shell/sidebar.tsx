@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useAccount, useDisconnect } from "wagmi";
-import { BookOpen, LayoutGrid, LogOut, Radio, ScrollText, UserPlus, Users, type LucideIcon } from "lucide-react";
+import { BookOpen, LayoutGrid, LogOut, PieChart, Radio, ScrollText, UserPlus, Users, type LucideIcon } from "lucide-react";
 import { twMerge } from "tailwind-merge";
 import { Lockup } from "@/components/brand/logo";
 import { isDev } from "@/config/chains";
@@ -14,6 +14,7 @@ type Item = { href: string; label: string; icon: LucideIcon; soon?: boolean };
 
 const main: Item[] = [
   { href: "/app", label: "Overview", icon: LayoutGrid },
+  { href: "/app/portfolio", label: "Portfolio", icon: PieChart },
   { href: "/app/follow", label: "Follow a trader", icon: UserPlus },
   { href: "/traders", label: "Find traders", icon: Users },
   { href: "/app/activity", label: "Copy log", icon: ScrollText, soon: true },
@@ -39,7 +40,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         {isDev && <span className="rounded-full bg-butter px-2 py-0.5 font-mono text-[10.5px] uppercase tracking-[0.09em]">Testnet</span>}
       </Link>
 
-      {isConnected && <PortfolioCard />}
+      {isConnected && <PortfolioCard onNavigate={onNavigate} />}
 
       {/* The current path is request-time data on dynamic routes: stream it in, nothing highlighted until then. */}
       <Suspense fallback={<Nav path={null} onNavigate={onNavigate} />}>
@@ -47,14 +48,13 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       </Suspense>
 
       <div className="mt-auto flex flex-col gap-1 border-t border-hairline pt-5">
-        <a
-          href="https://github.com/JamesVictor-O/alonq#readme"
-          target="_blank"
-          rel="noreferrer"
+        <Link
+          href="/how-it-works"
+          onClick={onNavigate}
           className="flex h-12 items-center gap-3 rounded-2xl px-3 text-[15px] text-body hover:bg-canvas"
         >
           <BookOpen size={20} strokeWidth={1.6} /> How it works
-        </a>
+        </Link>
         {isConnected && (
           <button
             type="button"

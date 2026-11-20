@@ -4,12 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "ponder dev",
+    "dev": "node scripts/run.mjs",
     "start": "ponder start",
     "codegen": "ponder codegen",
     "sync-markets": "tsx scripts/sync-markets.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "dev:once": "ponder dev"
   },
   "dependencies": {
     "hono": "^4.13.19",

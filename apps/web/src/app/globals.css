@@ -94,3 +94,24 @@ html.lenis body {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* How it works: the copy-flow diagram's moving edges, step progress and log line. */
+@keyframes how-flow {
+  to {
+    stroke-dashoffset: -12;
+  }
+}
+@keyframes how-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@keyframes how-type {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
