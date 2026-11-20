@@ -2,12 +2,12 @@
 
 import Link from "next/link";
 import { useAccount } from "wagmi";
-import { Plus, Triangle, Wallet, PiggyBank, TrendingUp, Users } from "lucide-react";
-import { twMerge } from "tailwind-merge";
+import { Plus, Wallet, PiggyBank, TrendingUp, Users } from "lucide-react";
 import { Mark } from "@/components/brand/logo";
 import { fmtUsd } from "@/lib/format";
 import { totals, useVaults } from "../use-vaults";
 import { VaultCard } from "./vault-card";
+import { StatCard } from "../stat-card";
 
 export function Overview() {
   const { address } = useAccount();
@@ -46,15 +46,15 @@ export function Overview() {
       {data && data.length > 0 && (
         <>
           <section className="mb-8 grid grid-cols-2 gap-4 xl:grid-cols-4">
-            <Stat icon={Wallet} label="Total value" value={fmtUsd(t.value)} />
-            <Stat icon={PiggyBank} label="Deposited" value={fmtUsd(t.deposits)} />
-            <Stat
+            <StatCard icon={Wallet} label="Total value" value={fmtUsd(t.value)} />
+            <StatCard icon={PiggyBank} label="Deposited" value={fmtUsd(t.deposits)} />
+            <StatCard
               icon={TrendingUp}
               label="Profit"
               value={`${t.pnl < 0n ? "−" : ""}${fmtUsd(t.pnl < 0n ? -t.pnl : t.pnl)}`}
               delta={t.deposits > 0n ? t.pct : undefined}
             />
-            <Stat icon={Users} label="Following" value={`${leaders} trader${leaders === 1 ? "" : "s"}`} />
+            <StatCard icon={Users} label="Following" value={`${leaders} trader${leaders === 1 ? "" : "s"}`} />
           </section>
 
           <h2 className="m-0 mb-4 text-[22px] font-semibold">Vaults</h2>
@@ -65,29 +65,6 @@ export function Overview() {
           </div>
         </>
       )}
-    </div>
-  );
-}
-
-function Stat({ icon: Icon, label, value, delta }: { icon: typeof Wallet; label: string; value: string; delta?: number }) {
-  const up = (delta ?? 0) >= 0;
-  return (
-    <div className="rounded-[20px] bg-card p-5">
-      <div className="mb-4 flex items-center gap-2 text-[14px] text-muted">
-        <span className="grid size-9 place-items-center rounded-xl bg-canvas text-forest">
-          <Icon size={18} strokeWidth={1.6} />
-        </span>
-        {label}
-      </div>
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <span className="tabular-nums text-[22px] font-semibold tracking-[-0.01em] sm:text-[26px]">{value}</span>
-        {delta !== undefined && (
-          <span className={twMerge("flex items-center gap-1 text-[13px] font-medium", up ? "text-up" : "text-down")}>
-            <Triangle size={9} fill="currentColor" strokeWidth={0} className={up ? "" : "rotate-180"} />
-            {Math.abs(delta).toFixed(2)}%
-          </span>
-        )}
-      </div>
     </div>
   );
 }

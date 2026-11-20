@@ -3,12 +3,17 @@
   "private": true,
   "description": "Keyless copy trading for tokenized stocks on Robinhood Chain, powered by Reactive Network.",
   "packageManager": "pnpm@10.28.0",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "pnpm --filter web dev",
     "build": "pnpm --filter web build",
     "lint": "pnpm --filter web lint",
+    "typecheck": "pnpm --filter web typecheck && pnpm --filter indexer typecheck",
+    "test": "pnpm --filter web test && pnpm --filter indexer test",
     "contracts:build": "cd contracts && forge build",
-    "contracts:test": "cd contracts && forge test -vvv"
+    "contracts:test": "cd contracts && forge test -vvv",
+    "indexer": "pnpm --filter indexer dev"
   }
 }

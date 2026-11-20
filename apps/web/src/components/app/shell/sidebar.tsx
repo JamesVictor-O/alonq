@@ -1,5 +1,6 @@
 "use client";
 
+import { Suspense } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useAccount, useDisconnect } from "wagmi";
@@ -14,13 +15,19 @@ type Item = { href: string; label: string; icon: LucideIcon; soon?: boolean };
 const main: Item[] = [
   { href: "/app", label: "Overview", icon: LayoutGrid },
   { href: "/app/follow", label: "Follow a trader", icon: UserPlus },
-  { href: "/app/leaders", label: "Leaders", icon: Users, soon: true },
+  { href: "/traders", label: "Find traders", icon: Users },
   { href: "/app/activity", label: "Copy log", icon: ScrollText, soon: true },
   { href: "/app/studio", label: "Leader studio", icon: Radio, soon: true },
 ];
 
+/** Overview only on /app itself; sections on their sub-pages too (stock boards belong to Find traders). */
+function isActive(href: string, path: string) {
+  if (href === "/app") return path === "/app";
+  if (href === "/traders") return path.startsWith("/traders") || path.startsWith("/stocks");
+  return path.startsWith(href);
+}
+
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
-  const path = usePathname();
   const router = useRouter();
   const { isConnected } = useAccount();
   const { disconnect } = useDisconnect();
@@ -34,11 +41,10 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
 
       {isConnected && <PortfolioCard />}
 
-      <nav aria-label="App" className="mt-8 flex flex-col gap-1">
-        {main.map((item) => (
-          <NavItem key={item.href} item={item} active={path === item.href} onNavigate={onNavigate} />
-        ))}
-      </nav>
+      {/* The current path is request-time data on dynamic routes: stream it in, nothing highlighted until then. */}
+      <Suspense fallback={<Nav path={null} onNavigate={onNavigate} />}>
+        <CurrentNav onNavigate={onNavigate} />
+      </Suspense>
 
       <div className="mt-auto flex flex-col gap-1 border-t border-hairline pt-5">
         <a
@@ -63,6 +69,20 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         )}
       </div>
     </div>
+  );
+}
+
+function CurrentNav({ onNavigate }: { onNavigate?: () => void }) {
+  return <Nav path={usePathname()} onNavigate={onNavigate} />;
+}
+
+function Nav({ path, onNavigate }: { path: string | null; onNavigate?: () => void }) {
+  return (
+    <nav aria-label="App" className="mt-8 flex flex-col gap-1">
+      {main.map((item) => (
+        <NavItem key={item.href} item={item} active={path !== null && isActive(item.href, path)} onNavigate={onNavigate} />
+      ))}
+    </nav>
   );
 }
 

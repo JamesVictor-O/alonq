@@ -6,6 +6,7 @@ const links = [
   { href: "#problem", label: "Problem" },
   { href: "#how", label: "How it works" },
   { href: "#reactive", label: "Reactive" },
+  { href: "/traders", label: "Traders" },
   { href: "#docs", label: "Docs" },
 ];
 

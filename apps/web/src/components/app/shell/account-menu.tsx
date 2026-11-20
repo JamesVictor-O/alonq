@@ -17,7 +17,8 @@ const swatches = ["bg-volt", "bg-lilac", "bg-butter", "bg-persimmon", "bg-mist"]
  * The top bar's wallet control. Our own menu rather than RainbowKit's account modal, which RainbowKit
  * disables while the wallet is on an unsupported network: exactly when the user needs to switch or leave.
  */
-export function AccountMenu() {
+/** `network`: show the network pill (the dashboard does; the public pages keep the header quieter). */
+export function AccountMenu({ network = true }: { network?: boolean }) {
   const router = useRouter();
   const { address, chainId, isConnected } = useAccount();
   const { disconnect } = useDisconnect();
@@ -52,6 +53,7 @@ export function AccountMenu() {
 
   return (
     <div ref={ref} className="relative flex items-center gap-3">
+      {network && (
       <button
         type="button"
         onClick={() => (wrong ? switchChain({ chainId: target.id }) : setOpen((o) => !o))}
@@ -64,6 +66,7 @@ export function AccountMenu() {
         <span className={twMerge("size-2 rounded-full", wrong ? "bg-persimmon" : "bg-up")} />
         {wrong ? (isPending ? "Check your wallet…" : "Wrong network · Switch") : target.name}
       </button>
+      )}
 
       <button
         type="button"

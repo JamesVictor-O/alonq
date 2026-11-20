@@ -23,10 +23,10 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
         onSubmit={(e) => {
           e.preventDefault();
           const v = q.trim();
-          if (isAddress(v)) {
-            setBad(false);
-            router.push(`/app/follow?leader=${v}`);
-          } else setBad(true);
+          if (!v) return setBad(true);
+          setBad(false);
+          // Address, ENS name or claimed handle: the trader's profile, where "Copy this trader" starts the vault.
+          router.push(isAddress(v) ? `/traders/${v}` : `/traders/go?q=${encodeURIComponent(v)}`);
         }}
       >
         <label
@@ -41,8 +41,8 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
               setQ(e.target.value);
               setBad(false);
             }}
-            placeholder="Find a leader by wallet address"
-            aria-label="Find a leader by wallet address"
+            placeholder="Find a trader: 0x…, name.eth or @handle"
+            aria-label="Find a trader by address, ENS name or handle"
             className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted"
           />
           <button type="submit" aria-label="Find" className="text-forest">
