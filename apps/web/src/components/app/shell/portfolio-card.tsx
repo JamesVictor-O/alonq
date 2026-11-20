@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useAccount } from "wagmi";
 import { Triangle } from "lucide-react";
 import { twMerge } from "tailwind-merge";
@@ -9,14 +10,18 @@ import { totals, useVaults } from "../use-vaults";
 const today = new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", year: "numeric" });
 
 /** Volt header, forest body: the follower's total across vaults and their profit since depositing. */
-export function PortfolioCard() {
+export function PortfolioCard({ onNavigate }: { onNavigate?: () => void }) {
   const { address } = useAccount();
   const { data } = useVaults(address);
   const t = totals(data);
   const up = t.pnl >= 0n;
 
   return (
-    <div className="overflow-hidden rounded-[20px] bg-forest">
+    <Link
+      href="/app/portfolio"
+      onClick={onNavigate}
+      className="block overflow-hidden rounded-[20px] bg-forest outline-offset-2 transition-transform hover:-translate-y-0.5"
+    >
       <div className="flex items-center justify-between bg-volt px-4 py-3 text-[12.5px]">
         <span className="font-semibold">Your portfolio</span>
         <span className="text-forest/75">{today.format(new Date())}</span>
@@ -33,6 +38,6 @@ export function PortfolioCard() {
           )}
         </div>
       </div>
-    </div>
+    </Link>
   );
 }
