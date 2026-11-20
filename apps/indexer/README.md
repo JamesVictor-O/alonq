@@ -1,0 +1,50 @@
+# ALONQ indexer
+
+Real Robinhood Chain traders for the app's Discover page, profiles and stock boards. Built with
+[Ponder](https://ponder.sh).
+
+## What it indexes
+
+- **Markets** (`lib/markets.json`, from `pnpm sync-markets`): the official Stock Token list from Robinhood's
+  public API (`api.robinhood.com/rhj/assets`), and every Uniswap v4 pool pairing one of them with native ETH or
+  USDG at the standard fee tiers, plus ETH/USDG pools to price ETH. Pools are found by computing their IDs
+  and reading their state, not from a hand-written list.
+- **Trades:** every `Swap` in those pools. The trader is the transaction's sender (the swap's `sender` is the
+  router). Each trade is valued in USD and stores the pool's mid price and next-block price for the copy
+  replay.
+- **New pools:** Stock Token pools created after the sync are recorded and listed at `/markets/health`; run
+  `pnpm sync-markets` to start indexing them.
+
+## API (`src/api`)
+
+The web app's `IndexerSource` calls these; the bodies are the `TraderSource` types from
+`apps/web/src/lib/traders`, computed with the same stats code as the web app.
+
+| Route | Returns |
+|---|---|
+| `GET /meta` | data time, chain, tickers, counts |
+| `GET /traders?period&sort&ticker&style&minHistory&claimed&cursor&limit` | ranked traders |
+| `GET /traders/:address?period` | a profile (any address; unindexed ones come back empty) |
+| `GET /stocks/:symbol?period` | traders ranked by PnL on one stock |
+| `GET /search?q`, `GET /suggestions?count&minHistoryDays` | search and "Start here" |
+| `GET /markets/health` | data lag and untracked pools |
+| `/graphql` | the raw tables |
+
+## Run
+
+```bash
+cp .env.example .env.local     # set a dedicated RPC if you have one
+pnpm --filter indexer dev      # API on http://localhost:42069
+```
+
+The web app reads it at `INDEXER_URL` (default `http://localhost:42069`). Re-sync markets now and then:
+`pnpm --filter indexer sync-markets`.
+
+**Backfill time:** about 5,000 Stock Token swaps happen every 100,000 blocks (~3 hours), and each block with a
+swap is fetched once to learn who traded. On the public RPC, 30 days takes most of a day; a dedicated RPC takes
+hours. After that it follows the chain live.
+
+## Deploy
+
+Any Node host with Postgres (Railway, Render, Fly): set `DATABASE_URL`, the RPC and `SWAPS_FROM_DAYS`, then run
+`pnpm --filter indexer start --schema alonq`. Point the web app's `INDEXER_URL` at it.

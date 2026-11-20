@@ -1,0 +1,102 @@
+import { Hono } from "hono";
+import { getAddress, isAddress } from "viem";
+import { db } from "ponder:api";
+import schema from "ponder:schema";
+import { graphql } from "ponder";
+import { PERIODS, type Period, type Style } from "../../../web/src/lib/traders/types";
+import { SORTS, type SortKey } from "../../../web/src/lib/traders/source";
+import { snapshot, untracked } from "./dataset";
+import { lookupEns } from "./ens";
+import { markets } from "../../lib/markets";
+
+/**
+ * The trader API the web app's IndexerSource calls. Routes mirror TraderSource; bodies are its return types.
+ * GraphQL over the raw tables is at /graphql for anything else.
+ */
+const app = new Hono();
+
+const period = (v: string | undefined): Period => (PERIODS.includes(v as Period) ? (v as Period) : "30d");
+const sort = (v: string | undefined): SortKey => (SORTS.some((s) => s.key === v) ? (v as SortKey) : "fit");
+const int = (v: string | undefined, d: number, max = 200) => Math.min(max, Math.max(0, Number.parseInt(v ?? "", 10) || d));
+const STYLES: Style[] = ["Day", "Swing", "Position"];
+
+app.use("/graphql", graphql({ db, schema }));
+
+app.get("/meta", async (c) => {
+  const s = await snapshot();
+  return c.json({
+    asOf: s.source.asOf,
+    chainId: s.source.chainId,
+    live: s.source.live,
+    tickers: s.source.tickers(),
+    trades: s.trades,
+    wallets: s.wallets,
+    firstTradeAt: s.firstTradeAt,
+    builtAt: s.builtAt,
+  });
+});
+
+app.get("/traders", async (c) => {
+  const q = c.req.query();
+  const s = await snapshot();
+  return c.json(
+    await s.source.list({
+      period: period(q.period),
+      sort: sort(q.sort),
+      filters: {
+        ticker: q.ticker?.toUpperCase() || undefined,
+        style: STYLES.includes(q.style as Style) ? (q.style as Style) : undefined,
+        minHistoryDays: int(q.minHistory, 0, 10_000) || undefined,
+        claimedOnly: q.claimed === "1" || undefined,
+      },
+      cursor: int(q.cursor, 0, 1_000_000),
+      limit: int(q.limit, 50),
+    }),
+  );
+});
+
+app.get("/traders/:address", async (c) => {
+  const a = c.req.param("address");
+  if (!isAddress(a, { strict: false })) return c.json({ error: "Not an address" }, 400);
+  const s = await snapshot();
+  const profile = await s.source.get(getAddress(a), period(c.req.query("period")));
+  // Wallets the dataset hasn't named yet (new, or not trading Stock Tokens) still get their ENS name.
+  if (profile.trader.nameSource === "nickname") {
+    const ens = await lookupEns(profile.trader.address);
+    if (ens) profile.trader = { ...profile.trader, ens, name: ens, nameSource: "ens" };
+  }
+  return c.json(profile);
+});
+
+app.get("/stocks/:symbol", async (c) => {
+  const q = c.req.query();
+  const s = await snapshot();
+  const board = await s.source.byTicker(c.req.param("symbol"), { period: period(q.period), cursor: int(q.cursor, 0, 1_000_000), limit: int(q.limit, 50) });
+  return board ? c.json(board) : c.json({ error: "Unknown stock" }, 404);
+});
+
+app.get("/search", async (c) => {
+  const s = await snapshot();
+  return c.json(await s.source.search(c.req.query("q") ?? ""));
+});
+
+app.get("/suggestions", async (c) => {
+  const s = await snapshot();
+  return c.json(await s.source.suggestions(int(c.req.query("count"), 3, 10), int(c.req.query("minHistoryDays"), 60, 10_000)));
+});
+
+/** Indexing health (/health is Ponder's own): data age, and Stock Token pools created since the market sync that aren't indexed. */
+app.get("/markets/health", async (c) => {
+  const s = await snapshot();
+  const pools = await untracked();
+  return c.json({
+    asOf: s.source.asOf,
+    lagSeconds: Math.max(0, Math.floor(Date.now() / 1000) - s.source.asOf),
+    marketsSyncedAt: markets.generatedAt,
+    trackedPools: markets.pools.length,
+    untrackedPools: pools.map((p) => ({ ...p, block: p.block.toString() })),
+    hint: pools.length ? "Run `pnpm --filter indexer sync-markets` to start indexing these pools." : undefined,
+  });
+});
+
+export default app;

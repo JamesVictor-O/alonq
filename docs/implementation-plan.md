@@ -203,6 +203,8 @@ Done when: a leader's real trade produces a `CopyExecuted` in a follower vault o
 **4.4 Host it** (Railway, Render or Fly) with a read-only GraphQL or REST API.
 Done when: the API returns a leader's stats and a vault's copy log built only from chain data.
 
+*Status (20 Nov), trader data done:* `apps/indexer` (Ponder 0.18) indexes real Robinhood Chain Stock Token trades. Markets come from Robinhood's official asset API (204 tokens) and pool-ID probing (232 Uniswap v4 pools across 105 tokens, ETH and USDG quoted). Each swap becomes a USD trade for the transaction sender, with mid and next-block prices. Its API serves the web app's `IndexerSource` with the same stats code, and the web app now uses real wallets by default. Measured volume: ~5,000 Stock Token swaps per 100k blocks, so the default window is 30 days (a full-history backfill needs a dedicated RPC). Still to do: vault events (`CopyExecuted` / `CopySkipped`, deposits) for the dashboard and copy log, and follower counts once the executor is on mainnet.
+
 ---
 
 ## Phase 5 · Product app (Sat 28 Nov – Wed 2 Dec)
