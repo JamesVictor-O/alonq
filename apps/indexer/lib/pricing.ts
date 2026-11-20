@@ -29,6 +29,23 @@ export function tokenPriceInQuote(sqrtPriceX96: bigint, p: PoolSide): number {
   return p.tokenIs0 ? p01 : 1 / p01;
 }
 
+/** How far (as a ratio) the pool's post-swap price may sit from the fill price before it's distrusted. */
+export const MAX_MARK_DRIFT = 2;
+
+/**
+ * The price to mark a token at after a swap. Normally the pool's post-swap price, but when the swap emptied the
+ * in-range liquidity (L = 0) the tick runs to the edge of the next initialized range, so √P is meaningless
+ * (seen: a $158 USO fill leaving √P worth $3e50). Then, or when the pool price is far from the fill, use the
+ * fill price; with no fill to fall back on, there is no usable price (null).
+ */
+export function markPrice(poolPrice: number, liquidity: bigint, fillPrice: number | null): number | null {
+  const sane = liquidity > 0n && Number.isFinite(poolPrice) && poolPrice > 0;
+  if (fillPrice === null) return sane ? poolPrice : null;
+  if (!sane) return fillPrice;
+  const ratio = poolPrice / fillPrice;
+  return ratio > MAX_MARK_DRIFT || ratio < 1 / MAX_MARK_DRIFT ? fillPrice : poolPrice;
+}
+
 /** ETH in USD from an ETH/USDG pool (currency0 = native ETH, 18 decimals; currency1 = USDG, 6). */
 export const ethUsdFromPool = (sqrtPriceX96: bigint) => price0in1(sqrtPriceX96, 18, 6);
 

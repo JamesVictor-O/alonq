@@ -2,7 +2,7 @@ import { ponder } from "ponder:registry";
 import { ethPrice, mark, poolCursor, trade, untrackedPool } from "ponder:schema";
 import { getAddress, type Hex } from "viem";
 import { decimalsOf, ethUsdPoolId, poolsById } from "../lib/markets";
-import { ethUsdFromPool, poolLiquidityUsd, tokenPriceInQuote, tradeFromSwap } from "../lib/pricing";
+import { ethUsdFromPool, markPrice, poolLiquidityUsd, tokenPriceInQuote, tradeFromSwap } from "../lib/pricing";
 
 const HOUR = 3_600;
 
@@ -28,7 +28,9 @@ ponder.on("StockSwaps:Swap", async ({ event, context }) => {
     quoteUsd = eth.usd;
   }
 
-  const postPrice = tokenPriceInQuote(sqrtPriceX96, side) * quoteUsd;
+  const t = tradeFromSwap(amount0, amount1, side);
+  const postPrice = markPrice(tokenPriceInQuote(sqrtPriceX96, side) * quoteUsd, liquidity, t ? t.priceInQuote * quoteUsd : null);
+  if (postPrice === null) return; // emptied a range without a fill: nothing trustworthy to record
   const time = Number(event.block.timestamp);
   const hour = Math.floor(time / HOUR) * HOUR;
   await db
@@ -36,7 +38,6 @@ ponder.on("StockSwaps:Swap", async ({ event, context }) => {
     .values({ id: `${pool.symbol}-${hour}`, ticker: pool.symbol, hour, price: postPrice })
     .onConflictDoUpdate({ price: postPrice });
 
-  const t = tradeFromSwap(amount0, amount1, side);
   const tradeId = `${event.transaction.hash}-${event.log.logIndex}`;
   if (t) {
     const price = t.priceInQuote * quoteUsd;

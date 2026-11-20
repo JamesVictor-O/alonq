@@ -8,16 +8,29 @@ export const INDEXER_URL = (process.env.INDEXER_URL ?? "http://localhost:42069")
 const TTL_MS = 30_000;
 const cache = new Map<string, { at: number; body: Promise<unknown> }>();
 
+/** The indexer didn't answer: one clear line in the logs and the error page, not a fetch stack trace. */
+export class IndexerUnavailableError extends Error {
+  constructor(cause: unknown) {
+    super(`The trader indexer isn't reachable at ${INDEXER_URL}. Start it with \`pnpm indexer\` (or set INDEXER_URL).`, { cause });
+    this.name = "IndexerUnavailableError";
+  }
+}
+
 async function get<T>(path: string, { allow404 = false } = {}): Promise<T | null> {
   const hit = cache.get(path);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.body as Promise<T | null>;
+  // performance.now(): a monotonic timer for cache age, and allowed while Next.js prerenders (Date.now() isn't).
+  if (hit && performance.now() - hit.at < TTL_MS) return hit.body as Promise<T | null>;
   const body = (async () => {
-    const res = await fetch(`${INDEXER_URL}${path}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
+    const res = await fetch(`${INDEXER_URL}${path}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(20_000) }).catch(
+      (e: unknown) => {
+        throw new IndexerUnavailableError(e);
+      },
+    );
     if (allow404 && res.status === 404) return null;
     if (!res.ok) throw new Error(`Indexer ${path} answered ${res.status}`);
     return (await res.json()) as T;
   })();
-  cache.set(path, { at: Date.now(), body });
+  cache.set(path, { at: performance.now(), body });
   body.catch(() => cache.delete(path)); // don't cache failures
   return body;
 }
