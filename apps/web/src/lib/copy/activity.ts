@@ -1,80 +1,125 @@
+import { weekendClosed } from "./engine";
+
 /**
- * Copy activity from contract events, in plain words. The indexer stores the events; these functions say
- * what they mean. Nothing here invents a reason the contracts didn't emit.
+ * Copy activity from contract events, in plain words. The indexer stores the events; these functions say what
+ * they mean. Nothing here invents a reason or a number the contracts didn't emit.
  *
- * Sources (contracts/src): AlonqVault CopyExecuted / CopySkipped(reason) / StopTriggered / Closed, and
- * AlonqExecutor TradeProcessed(tradeId, leader, …, valueOrFraction) for the leader's side of each trade.
+ * Sources (contracts/src): AlonqVault Copied / Skipped / StopLossTriggered / FeeCharged / Closed,
+ * AlonqExecutor CopyFailed and TradeProcessed (the leader's side), and AlonqReactive TransferIgnored.
  */
 
 /** AlonqTypes.SkipReason, in declaration order. */
 export const SKIP_REASONS = [
   "None",
   "Paused",
-  "Stopped",
-  "TokenNotListed",
-  "MarketClosed",
-  "PriceBand",
-  "Exposure",
   "TooSmall",
-  "NoBalance",
-  "Cooldown",
-  "SwapFailed",
+  "PerTradeCap",
+  "StockLimit",
+  "NoCash",
+  "PriceGuard",
+  "StalePrice",
+  "SequencerDown",
+  "CorporateAction",
+  "NotHeld",
+  "ExecutionFailed",
+  "Stopped",
+  "NotListed",
+  "BadPrice",
+  "SellsOff",
 ] as const;
 export type SkipReason = (typeof SKIP_REASONS)[number];
 
-export type ActivityKind = "copied" | "skipped" | "stop" | "closed";
+export type ActivityKind = "copied" | "skipped" | "failed" | "transfer" | "stop" | "closed";
+type Hex = `0x${string}`;
 
 /** One row as the indexer serves it. Amounts are integer strings in token units. */
 export type ActivityRow = {
   id: string;
-  vault: `0x${string}`;
-  leader: `0x${string}` | null;
-  tradeId: string | null;
+  vault: Hex;
   kind: ActivityKind;
+  tradeId: string | null;
+  leader: Hex | null;
   isBuy: boolean | null;
-  token: `0x${string}` | null;
+  token: Hex | null;
   symbol: string | null;
   tokenDecimals: number | null;
-  /** USDG spent (buy) or received (sell); StopTriggered: the vault's value; Closed: USDG sent out. */
+  /** Copied: USDG spent or received. Stop: the vault's value. Closed: USDG sent out. */
   usdg: string | null;
   tokens: string | null;
+  /** USDG units per whole token, as checked. */
+  feedPrice: string | null;
+  guardMode: "live" | "held" | null;
+  guardBps: number | null;
+  deviationBps: number | null;
+  latencyBlocks: number | null;
   reason: number | null;
-  /** StopTriggered: the owner's floor. */
+  /** Stop: the owner's floor. */
   floor: string | null;
+  fee: string | null;
   /** The leader's trade: USDG notional for a buy, the fraction sold (1e18 = 100%) for a sell. */
   leaderValue: string | null;
+  /** Transfers: who the tokens came from or went to, and which way. */
+  counterparty: Hex | null;
+  received: boolean | null;
+  /** The leader's transaction (origin chain). */
+  originTx: Hex | null;
+  /** The vault's transaction; null for transfers (they never reached a vault). */
+  tx: Hex | null;
   time: number;
-  tx: `0x${string}`;
 };
 
-const usd = (units: string | bigint) =>
-  `$${(Number(units) / 1e6).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const amount = (units: string, decimals: number) =>
-  (Number(units) / 10 ** decimals).toLocaleString("en-US", { maximumFractionDigits: 4 });
+const money = (units: string | bigint) => {
+  const n = Number(units) / 1e6;
+  return `$${n.toLocaleString("en-US", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
+};
+const price = (units: string) => `$${(Number(units) / 1e6).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const qty = (units: string, decimals: number) => (Number(units) / 10 ** decimals).toLocaleString("en-US", { maximumFractionDigits: 4 });
+const pct = (bps: number) => `${(bps / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}%`;
 
-/** A skip's reason in the copy log's words, or null when the contract gave none we can explain. */
-export function skipReasonText(reason: number | null, isBuy: boolean | null): string | null {
-  switch (SKIP_REASONS[reason ?? 0]) {
+/** The weekend as the contracts define it (Friday 20:00 to Sunday 20:00, New York): a held price is then Friday's close. */
+export const isWeekend = weekendClosed;
+
+/** A skip's reason in the activity list's words, or null when there's none to give. */
+export function skipReasonText(r: Pick<ActivityRow, "reason" | "isBuy" | "guardMode" | "guardBps" | "deviationBps" | "time">): string | null {
+  switch (SKIP_REASONS[r.reason ?? 0]) {
+    case "PriceGuard": {
+      const off = r.deviationBps ? pct(r.deviationBps) : null;
+      const limit = r.guardBps ? ` (your limit ${pct(r.guardBps)})` : "";
+      if (r.guardMode === "held") {
+        const where = isWeekend(r.time) ? "weekend price" : "overnight price";
+        const ref = isWeekend(r.time) ? "Friday's close" : "the last real price";
+        return off ? `${where} ${off} from ${ref}${limit}` : `${where} too far from ${ref}${limit}`;
+      }
+      return off ? `price ${off} from the real price${limit}` : `price too far from the real price${limit}`;
+    }
     case "Paused":
-      return isBuy ? "vault paused" : "vault paused for all trades";
+      return "vault paused";
+    case "TooSmall":
+      return "your share was under your minimum copy";
+    case "PerTradeCap":
+      return "your per-trade cap is under your minimum copy";
+    case "StockLimit":
+      return "stock limit reached";
+    case "NoCash":
+      return "not enough cash";
+    case "StalePrice":
+      return "no real price for over 72 hours";
+    case "SequencerDown":
+      return "the network's sequencer was down, so prices couldn't be trusted";
+    case "CorporateAction":
+      return "market data paused for a corporate action";
+    case "NotHeld":
+      return "you don't hold this stock";
+    case "ExecutionFailed":
+      return "the swap couldn't run";
     case "Stopped":
       return "the stop-loss had stopped this vault";
-    case "TokenNotListed":
+    case "NotListed":
       return "not an official Stock Token";
-    case "MarketClosed":
-      return "market closed";
-    case "PriceBand":
-      return "price was outside your price guard";
-    case "Exposure":
-      return "stock limit reached";
-    case "TooSmall":
-      return "copy would be under the minimum trade";
-    case "NoBalance":
-      return isBuy ? "not enough cash" : "nothing of this stock to sell";
-    case "Cooldown":
-      return "the trader traded again within the cooldown";
-    case "SwapFailed":
-      return "the swap failed";
+    case "BadPrice":
+      return "the price feed gave no valid price";
+    case "SellsOff":
+      return "you don't copy sells";
     default:
       return null;
   }
@@ -85,38 +130,55 @@ export type Described = {
   stock: string | null;
   leaderSize: string | null;
   result: string;
-  tone: "copied" | "skipped" | "stop" | "closed";
+  tone: "copied" | "skipped" | "transfer" | "stop" | "closed";
 };
 
-/** What a row says in each column of the activity table. */
-export function describe(r: ActivityRow): Described {
+/** What a row says in each column of the activity list. `leaderName` names the leader in transfer rows. */
+export function describe(r: ActivityRow, leaderName = "The leader"): Described {
   const side = r.isBuy === null ? null : r.isBuy ? "Buy" : "Sell";
   const stock = r.symbol ?? (r.token ? `${r.token.slice(0, 6)}…` : null);
   let leaderSize: string | null = null;
   if (r.leaderValue !== null && r.isBuy !== null) {
-    leaderSize = r.isBuy ? usd(r.leaderValue) : `sold ${Math.round(Number(BigInt(r.leaderValue) * 10_000n / 10n ** 18n) / 100)}%`;
+    leaderSize = r.isBuy ? money(r.leaderValue) : `sold ${Math.round(Number((BigInt(r.leaderValue) * 10_000n) / 10n ** 18n)) / 100}%`;
   }
 
   switch (r.kind) {
     case "copied": {
-      const spent = r.usdg !== null ? usd(r.usdg) : "";
-      const qty = r.tokens !== null && r.tokenDecimals !== null ? amount(r.tokens, r.tokenDecimals) : null;
-      const result = r.isBuy ? `Copied: bought ${spent} ${stock ?? ""}`.trim() : `Copied: sold ${qty ?? ""} ${stock ?? ""} for ${spent}`.replace(/\s+/g, " ").trim();
-      return { side, stock, leaderSize, result, tone: "copied" };
+      const check = r.guardMode === "held" ? (isWeekend(r.time) ? "weekend price check" : "overnight price check") : "weekday price check";
+      const at = r.feedPrice ? ` at ${price(r.feedPrice)}` : "";
+      const what = r.isBuy
+        ? `bought ${r.usdg ? money(r.usdg) : ""} ${stock ?? ""}`
+        : `sold ${r.tokens && r.tokenDecimals !== null ? qty(r.tokens, r.tokenDecimals) : ""} ${stock ?? ""} for ${r.usdg ? money(r.usdg) : ""}`;
+      const fee = r.fee && r.fee !== "0" ? ` · fee ${money(r.fee)}` : "";
+      return { side, stock, leaderSize, result: `Copied: ${what.replace(/\s+/g, " ").trim()}${at} · ${check}${fee}`, tone: "copied" };
     }
-    case "skipped": {
-      const why = skipReasonText(r.reason, r.isBuy);
+    case "skipped":
+    case "failed": {
+      const why = r.kind === "failed" ? "the copy couldn't run (execution failed)" : skipReasonText(r);
       return { side, stock, leaderSize, result: why ? `Skipped: ${why}` : "Skipped", tone: "skipped" };
+    }
+    case "transfer": {
+      const verb = r.received ? "received" : "sent";
+      return {
+        side: null,
+        stock,
+        leaderSize: r.tokens && r.tokenDecimals !== null ? qty(r.tokens, r.tokenDecimals) : null,
+        result: `Not copied: ${leaderName} ${verb} ${stock ?? "a Stock Token"} by transfer, not a trade`,
+        tone: "transfer",
+      };
     }
     case "stop":
       return {
         side: null,
         stock: null,
         leaderSize: null,
-        result: `Stop-loss triggered: sold everything${r.usdg && r.floor ? ` (value ${usd(r.usdg)}, below your ${usd(r.floor)} floor)` : ""}`,
+        result: `Stop-loss triggered: sold everything${r.usdg && r.floor ? ` (value ${money(r.usdg)}, below your ${money(r.floor)} floor)` : ""}`,
         tone: "stop",
       };
     case "closed":
-      return { side: null, stock: null, leaderSize: null, result: `Closed: sold everything and sent ${usd(r.usdg ?? "0")} to your wallet`, tone: "closed" };
+      return { side: null, stock: null, leaderSize: null, result: `Closed: sold everything and sent ${money(r.usdg ?? "0")} to your wallet`, tone: "closed" };
   }
 }
+
+/** "1.0s"-style latency from blocks, given the chain's block time. */
+export const latency = (blocks: number | null, blockTimeSec: number) => (blocks === null ? null : `${(blocks * blockTimeSec).toFixed(1)}s`);

@@ -6,11 +6,26 @@ import { appChains } from "@/config/chains";
 import { alonq } from "@/config/contracts";
 import { erc20Abi, factoryAbi, leaderRegistryAbi, tokenRegistryAbi, usdgAbi, vaultAbi } from "@/config/abis";
 import type { Rules } from "@/lib/copy/rules";
+import { guardMode, type GuardMode } from "@/lib/copy/engine";
 
 /** Reads always go to the app's chain, so the dashboard works while the wallet sits on another network. */
 export const chainId = appChains[0].id;
 
-export type Position = { token: Address; symbol: string; amount: bigint; decimals: number; price: bigint; value: bigint; fresh: boolean };
+/**
+ * A Stock Token held by a vault. `amount` is the raw balance; `shares` is balanceOfUI (ERC-8056), what a split
+ * changes. Value = raw amount × feed price (the feed already includes the multiplier). `mode` says whether
+ * the feed is live (market open) or held (weekend / overnight: the last real price), as the vault decides.
+ */
+export type Position = {
+  token: Address;
+  symbol: string;
+  amount: bigint;
+  shares: bigint;
+  decimals: number;
+  price: bigint;
+  value: bigint;
+  mode: GuardMode | null;
+};
 export type VaultView = {
   address: Address;
   owner: Address;
@@ -78,6 +93,7 @@ function useVaultViews(list: readonly Address[] | undefined, listed: boolean) {
         { chainId, address: t, abi: erc20Abi, functionName: "balanceOf", args: [v] } as const,
         { chainId, address: t, abi: erc20Abi, functionName: "symbol" } as const,
         { chainId, address: alonq.tokenRegistry, abi: tokenRegistryAbi, functionName: "quote", args: [t] } as const,
+        { chainId, address: t, abi: erc20Abi, functionName: "balanceOfUI", args: [v] } as const,
       ]),
     ],
     query: { enabled: !!base.data },
@@ -92,19 +108,22 @@ function useVaultViews(list: readonly Address[] | undefined, listed: boolean) {
             .map(([v, token], j) => ({ v, token, j }))
             .filter((p) => p.v === address)
             .map(({ token, j }) => {
-              const k = vaults.length + j * 3;
+              const k = vaults.length + j * 4;
               const amount = (detail.data![k]?.result as bigint | undefined) ?? 0n;
-              const q = detail.data![k + 2]?.result as { price: bigint; fresh: boolean; decimals: number } | undefined;
+              const q = detail.data![k + 2]?.result as { price: bigint; updatedAt: bigint; liveStaleness: number; decimals: number } | undefined;
               const decimals = q?.decimals ?? 18;
               const price = q?.price ?? 0n;
+              const age = q && q.updatedAt > 0n ? Math.floor(Date.now() / 1000) - Number(q.updatedAt) : Number.POSITIVE_INFINITY;
               return {
                 token,
                 symbol: (detail.data![k + 1]?.result as string | undefined) ?? "?",
                 amount,
+                // Tokens without ERC-8056 show their raw amount.
+                shares: (detail.data![k + 3]?.result as bigint | undefined) ?? amount,
                 decimals,
                 price,
                 value: (amount * price) / 10n ** BigInt(decimals),
-                fresh: q?.fresh ?? false,
+                mode: guardMode(age, q?.liveStaleness ?? undefined),
               };
             })
             .filter((p) => p.amount > 0n);

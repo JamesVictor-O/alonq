@@ -1,55 +1,87 @@
 import { describe as group, expect, it } from "vitest";
-import { SKIP_REASONS, describe, skipReasonText, type ActivityRow } from "./activity";
+import { SKIP_REASONS, describe, isWeekend, type ActivityRow } from "./activity";
+
+const WEDNESDAY = Date.UTC(2026, 10, 18, 16) / 1000; // 11:00 in New York
+const SATURDAY = Date.UTC(2026, 10, 21, 16) / 1000;
 
 const base: ActivityRow = {
   id: "1",
   vault: "0x0000000000000000000000000000000000000001",
-  leader: "0x0000000000000000000000000000000000000002",
-  tradeId: "7",
   kind: "copied",
+  tradeId: "7",
+  leader: "0x0000000000000000000000000000000000000002",
   isBuy: true,
   token: "0x0000000000000000000000000000000000000003",
   symbol: "NVDA",
   tokenDecimals: 18,
   usdg: "25000000",
-  tokens: "113636363636363636",
+  tokens: "137816979051819184",
+  feedPrice: "181430000",
+  guardMode: "live",
+  guardBps: null,
+  deviationBps: null,
+  latencyBlocks: 1,
   reason: null,
   floor: null,
+  fee: null,
   leaderValue: "550000000",
-  time: 1,
-  tx: "0xabc",
+  counterparty: null,
+  received: null,
+  originTx: "0xaaa",
+  tx: "0xbbb",
+  time: WEDNESDAY,
 };
 
 group("activity", () => {
   it("matches the contract's SkipReason order", () => {
-    expect(SKIP_REASONS.indexOf("PriceBand")).toBe(5);
-    expect(SKIP_REASONS.indexOf("SwapFailed")).toBe(10);
+    expect(SKIP_REASONS.indexOf("PriceGuard")).toBe(6);
+    expect(SKIP_REASONS.indexOf("SellsOff")).toBe(15);
   });
-  it("describes a copied buy with the leader's size", () => {
-    expect(describe(base)).toEqual({ side: "Buy", stock: "NVDA", leaderSize: "$550.00", result: "Copied: bought $25.00 NVDA", tone: "copied" });
+
+  it("a copied buy: amount, stock, feed price and the price check", () => {
+    const d = describe(base);
+    expect(d.result).toBe("Copied: bought $25 NVDA at $181.43 · weekday price check");
+    expect(d.leaderSize).toBe("$550");
   });
-  it("describes a copied sell and the share the leader sold", () => {
-    const d = describe({ ...base, isBuy: false, usdg: "30100000", tokens: "120000000000000000", leaderValue: "500000000000000000" });
-    expect(d.result).toBe("Copied: sold 0.12 NVDA for $30.10");
+
+  it("a copied sell, with the fee", () => {
+    const d = describe({ ...base, isBuy: false, usdg: "30100000", tokens: "120000000000000000", leaderValue: "500000000000000000", fee: "250000" });
+    expect(d.result).toBe("Copied: sold 0.12 NVDA for $30.10 at $181.43 · weekday price check · fee $0.25");
     expect(d.leaderSize).toBe("sold 50%");
   });
-  it("gives each emitted skip reason in plain words", () => {
+
+  it("a weekday price-guard skip names how far off and the limit", () => {
+    const d = describe({ ...base, kind: "skipped", reason: 6, guardMode: "live", guardBps: 100, deviationBps: 140 });
+    expect(d.result).toBe("Skipped: price 1.4% from the real price (your limit 1%)");
+  });
+
+  it("a weekend price-guard skip compares to Friday's close", () => {
+    expect(isWeekend(SATURDAY)).toBe(true);
+    const d = describe({ ...base, kind: "skipped", reason: 6, guardMode: "held", guardBps: 200, deviationBps: 310, time: SATURDAY });
+    expect(d.result).toBe("Skipped: weekend price 3.1% from Friday's close (your limit 2%)");
+  });
+
+  it("every other reason in plain words", () => {
     const skip = (reason: number, isBuy = true) => describe({ ...base, kind: "skipped", reason, isBuy }).result;
-    expect(skip(4)).toBe("Skipped: market closed");
-    expect(skip(5)).toBe("Skipped: price was outside your price guard");
-    expect(skip(6)).toBe("Skipped: stock limit reached");
-    expect(skip(8)).toBe("Skipped: not enough cash");
-    expect(skip(8, false)).toBe("Skipped: nothing of this stock to sell");
-    expect(skip(1)).toBe("Skipped: vault paused");
+    expect(skip(9)).toBe("Skipped: market data paused for a corporate action");
+    expect(skip(4)).toBe("Skipped: stock limit reached");
+    expect(skip(5)).toBe("Skipped: not enough cash");
+    expect(skip(10, false)).toBe("Skipped: you don't hold this stock");
+    expect(skip(8)).toBe("Skipped: the network's sequencer was down, so prices couldn't be trusted");
+    expect(skip(0)).toBe("Skipped");
   });
-  it("shows a bare Skipped when there's no reason to give", () => {
-    expect(describe({ ...base, kind: "skipped", reason: 0 }).result).toBe("Skipped");
-    expect(skipReasonText(99, true)).toBeNull();
+
+  it("a failed vault call is an execution-failed skip", () => {
+    expect(describe({ ...base, kind: "failed", reason: 11 }).result).toBe("Skipped: the copy couldn't run (execution failed)");
   });
-  it("describes the stop-loss and closing", () => {
-    expect(describe({ ...base, kind: "stop", usdg: "79000000", floor: "80000000" }).result).toBe(
-      "Stop-loss triggered: sold everything (value $79.00, below your $80.00 floor)",
-    );
+
+  it("a transfer is never copied", () => {
+    const d = describe({ ...base, kind: "transfer", received: true, tx: null }, "Ada");
+    expect(d.result).toBe("Not copied: Ada received NVDA by transfer, not a trade");
+  });
+
+  it("the stop-loss and closing", () => {
+    expect(describe({ ...base, kind: "stop", usdg: "79000000", floor: "80000000" }).result).toBe("Stop-loss triggered: sold everything (value $79, below your $80 floor)");
     expect(describe({ ...base, kind: "closed", usdg: "101500000" }).result).toBe("Closed: sold everything and sent $101.50 to your wallet");
   });
 });

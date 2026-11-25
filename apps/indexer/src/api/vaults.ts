@@ -1,52 +1,106 @@
 import { db } from "ponder:api";
-import { leaderTrade, vault, vaultActivity, vaultToken } from "ponder:schema";
+import { leaderTrade, leaderTransfer, vault, vaultActivity, vaultToken } from "ponder:schema";
 import { desc, inArray } from "ponder";
 import type { ActivityRow } from "../../../web/src/lib/copy/activity";
 
 const MAX_ROWS = 500;
+type Hex = `0x${string}`;
 
-export type VaultSummary = { address: `0x${string}`; leader: `0x${string}`; createdAt: number; tx: `0x${string}`; copied: number; skipped: number };
+export type VaultSummary = { address: Hex; leader: Hex; createdAt: number; tx: Hex; copied: number; skipped: number };
 
-/** Summaries and the newest copy-log rows for some vaults (the web app knows a wallet's vaults onchain). */
-export async function vaultActivityFor(addresses: `0x${string}`[]): Promise<{ vaults: VaultSummary[]; rows: ActivityRow[] }> {
+/**
+ * Summaries and the newest activity for some vaults (the web app knows a wallet's vaults onchain): each
+ * vault's copies and skips, plus its leader's plain transfers since the vault was created.
+ */
+export async function vaultActivityFor(addresses: Hex[]): Promise<{ vaults: VaultSummary[]; rows: ActivityRow[] }> {
   if (addresses.length === 0) return { vaults: [], rows: [] };
   const [vaults, events] = await Promise.all([
     db.select().from(vault).where(inArray(vault.address, addresses)),
     db.select().from(vaultActivity).where(inArray(vaultActivity.vault, addresses)).orderBy(desc(vaultActivity.block), desc(vaultActivity.logIndex)),
   ]);
+  const leaders = [...new Set(vaults.map((v) => v.leader))];
+  const transfers = leaders.length ? await db.select().from(leaderTransfer).where(inArray(leaderTransfer.leader, leaders)) : [];
+
   const tradeIds = [...new Set(events.flatMap((e) => (e.tradeId === null ? [] : [e.tradeId])))];
-  const tokens = [...new Set(events.flatMap((e) => (e.token ? [e.token] : [])))];
+  const tokens = [...new Set([...events.flatMap((e) => (e.token ? [e.token] : [])), ...transfers.map((t) => t.token)])];
   const [trades, meta] = await Promise.all([
     tradeIds.length ? db.select().from(leaderTrade).where(inArray(leaderTrade.tradeId, tradeIds)) : [],
     tokens.length ? db.select().from(vaultToken).where(inArray(vaultToken.address, tokens)) : [],
   ]);
   const tradeBy = new Map(trades.map((t) => [t.tradeId, t]));
   const tokenBy = new Map(meta.map((t) => [t.address.toLowerCase(), t]));
-
   const count = (a: string, kind: string) => events.filter((e) => e.vault.toLowerCase() === a.toLowerCase() && e.kind === kind).length;
-  return {
-    vaults: vaults.map((v) => ({ address: v.address, leader: v.leader, createdAt: v.createdAt, tx: v.tx, copied: count(v.address, "copied"), skipped: count(v.address, "skipped") })),
-    rows: events.slice(0, MAX_ROWS).map((e) => {
-      const t = e.tradeId === null ? undefined : tradeBy.get(e.tradeId);
-      const m = e.token ? tokenBy.get(e.token.toLowerCase()) : undefined;
-      return {
-        id: e.id,
-        vault: e.vault,
-        leader: t?.leader ?? null,
-        tradeId: e.tradeId?.toString() ?? null,
-        kind: e.kind as ActivityRow["kind"],
-        isBuy: e.isBuy,
-        token: e.token,
+
+  const rows: ActivityRow[] = events.map((e) => {
+    const t = e.tradeId === null ? undefined : tradeBy.get(e.tradeId);
+    const m = e.token ? tokenBy.get(e.token.toLowerCase()) : undefined;
+    return {
+      id: e.id,
+      vault: e.vault,
+      kind: e.kind as ActivityRow["kind"],
+      tradeId: e.tradeId?.toString() ?? null,
+      leader: e.leader ?? t?.leader ?? null,
+      isBuy: e.isBuy,
+      token: e.token,
+      symbol: m?.symbol ?? null,
+      tokenDecimals: m?.decimals ?? null,
+      usdg: e.usdg?.toString() ?? null,
+      tokens: e.tokens?.toString() ?? null,
+      feedPrice: e.feedPrice?.toString() ?? null,
+      guardMode: e.guardMode === null ? null : e.guardMode === 1 ? "held" : "live",
+      guardBps: e.guardBps,
+      deviationBps: e.deviationBps,
+      latencyBlocks: e.latencyBlocks,
+      reason: e.reason,
+      floor: e.floor?.toString() ?? null,
+      fee: e.fee?.toString() ?? null,
+      leaderValue: t?.valueOrFraction.toString() ?? null,
+      counterparty: null,
+      received: null,
+      originTx: e.originTx,
+      tx: e.tx,
+      time: e.time,
+    };
+  });
+
+  // A leader's transfer shows on every vault that followed them when it happened.
+  for (const tr of transfers) {
+    for (const v of vaults) {
+      if (v.leader.toLowerCase() !== tr.leader.toLowerCase() || tr.time < v.createdAt) continue;
+      const m = tokenBy.get(tr.token.toLowerCase());
+      rows.push({
+        id: `${tr.id}-${v.address}`,
+        vault: v.address,
+        kind: "transfer",
+        tradeId: null,
+        leader: tr.leader,
+        isBuy: null,
+        token: tr.token,
         symbol: m?.symbol ?? null,
         tokenDecimals: m?.decimals ?? null,
-        usdg: e.usdg?.toString() ?? null,
-        tokens: e.tokens?.toString() ?? null,
-        reason: e.reason,
-        floor: e.floor?.toString() ?? null,
-        leaderValue: t?.valueOrFraction.toString() ?? null,
-        time: e.time,
-        tx: e.tx,
-      };
-    }),
+        usdg: null,
+        tokens: tr.amount.toString(),
+        feedPrice: null,
+        guardMode: null,
+        guardBps: null,
+        deviationBps: null,
+        latencyBlocks: null,
+        reason: null,
+        floor: null,
+        fee: null,
+        leaderValue: null,
+        counterparty: tr.counterparty,
+        received: tr.received,
+        originTx: tr.originTx,
+        tx: null,
+        time: tr.time,
+      });
+    }
+  }
+  rows.sort((a, b) => b.time - a.time);
+
+  return {
+    vaults: vaults.map((v) => ({ address: v.address, leader: v.leader, createdAt: v.createdAt, tx: v.tx, copied: count(v.address, "copied"), skipped: count(v.address, "skipped") + count(v.address, "failed") })),
+    rows: rows.slice(0, MAX_ROWS),
   };
 }

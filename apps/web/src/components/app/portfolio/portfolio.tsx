@@ -21,7 +21,8 @@ type Holding = {
   amount: number;
   price: bigint;
   value: bigint;
-  fresh: boolean;
+  /** Every vault's feed for it is live (not a weekend / overnight held price). */
+  live: boolean;
   /** Traders whose vaults hold it. */
   via: string[];
 };
@@ -33,10 +34,10 @@ function holdings(vaults: VaultView[]): Holding[] {
     const name = v.leaderName || shortAddr(v.leader);
     for (const p of v.positions) {
       const key = p.token.toLowerCase();
-      const h = by.get(key) ?? { token: p.token, symbol: p.symbol, amount: 0, price: p.price, value: 0n, fresh: p.fresh, via: [] };
-      h.amount += Number(formatUnits(p.amount, p.decimals));
+      const h = by.get(key) ?? { token: p.token, symbol: p.symbol, amount: 0, price: p.price, value: 0n, live: p.mode === "live", via: [] };
+      h.amount += Number(formatUnits(p.shares, p.decimals));
       h.value += p.value;
-      h.fresh &&= p.fresh;
+      h.live &&= p.mode === "live";
       if (!h.via.includes(name)) h.via.push(name);
       by.set(key, h);
     }
@@ -141,7 +142,7 @@ function Body({ vaults }: { vaults: VaultView[] }) {
               <thead>
                 <tr className="text-left text-[12.5px] text-muted">
                   <th className="pb-2 font-normal">Asset</th>
-                  <th className="pb-2 text-right font-normal">Amount</th>
+                  <th className="pb-2 text-right font-normal">Shares</th>
                   <th className="hidden pb-2 text-right font-normal md:table-cell">Price</th>
                   <th className="pb-2 text-right font-normal">Value</th>
                   <th className="pb-2 text-right font-normal">Share</th>
@@ -155,7 +156,7 @@ function Body({ vaults }: { vaults: VaultView[] }) {
                       <Link href={`/stocks/${h.symbol}`} className="font-semibold hover:underline hover:underline-offset-4">
                         {h.symbol}
                       </Link>
-                      {!h.fresh && <span className="ml-2 text-[12px] text-muted">market closed</span>}
+                      {!h.live && <span className="ml-2 text-[12px] text-muted">last real price</span>}
                     </td>
                     <td className="tabular-nums py-3 text-right">{h.amount.toLocaleString("en-US", { maximumFractionDigits: 4 })}</td>
                     <td className="tabular-nums hidden py-3 text-right md:table-cell">{fmtUsd(h.price)}</td>

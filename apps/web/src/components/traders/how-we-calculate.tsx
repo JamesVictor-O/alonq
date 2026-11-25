@@ -25,9 +25,10 @@ export function HowWeCalculate({ id = "how-we-calculate" }: { id?: string }) {
             during that period.
           </li>
           <li>
-            <strong className="text-forest">Copied PnL</strong> replays every trade as an ALONQ vault would: about 1.1
-            seconds later at the next block&apos;s pool price, with the default 1% price limit (trades beyond it are
-            skipped) and the same proportional size. It leaves out fees, gas and personal rules like per-trade caps.
+            <strong className="text-forest">Copied PnL</strong> replays every trade as an ALONQ vault would, with the
+            same maths as the contracts: about a block later at the next block&apos;s pool price, checked against the
+            real price (1% on weekdays, 2% against Friday&apos;s close on weekends), skipping copies under $5 at a 10%
+            share, and the same proportional size otherwise. It leaves out fees, gas and personal rules like caps.
           </li>
           <li>
             <strong className="text-forest">Win rate</strong> is the share of fully closed positions that made money. We

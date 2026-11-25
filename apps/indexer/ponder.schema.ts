@@ -79,28 +79,53 @@ export const vault = onchainTable(
 );
 
 /**
- * A vault's copy log: a copy, a skip with its reason, the stop-loss firing, or the vault closing. Sales
- * with trade ID 0 (the stop-loss or close selling everything) are folded into their stop/closed row.
+ * A vault's copy log: a copy (with the guard mode and latency), a skip with its reason (and, for the price
+ * guard, how far off the pool was), a failed vault call, the stop-loss firing, or the vault closing. Sales with
+ * trade ID 0 (the stop-loss or close selling everything) are folded into their stop/closed row.
  */
 export const vaultActivity = onchainTable(
   "vault_activity",
   (t) => ({
     id: t.text().primaryKey(), // `${tx}-${logIndex}`
     vault: t.hex().notNull(),
-    kind: t.text().notNull(), // copied | skipped | stop | closed
+    kind: t.text().notNull(), // copied | skipped | failed | stop | closed
     tradeId: t.bigint(),
+    leader: t.hex(),
     isBuy: t.boolean(),
     token: t.hex(),
     usdg: t.bigint(),
     tokens: t.bigint(),
+    feedPrice: t.bigint(),
+    guardMode: t.integer(), // 0 live, 1 held
+    guardBps: t.integer(),
+    deviationBps: t.integer(),
+    latencyBlocks: t.integer(),
     reason: t.integer(),
     floor: t.bigint(),
+    fee: t.bigint(),
+    originTx: t.hex(),
     time: t.integer().notNull(),
     block: t.bigint().notNull(),
     logIndex: t.integer().notNull(),
     tx: t.hex().notNull(),
   }),
-  (t) => ({ vaultIdx: index().on(t.vault), tradeIdx: index().on(t.tradeId) }),
+  (t) => ({ vaultIdx: index().on(t.vault), tradeIdx: index().on(t.tradeId), txIdx: index().on(t.tx) }),
+);
+
+/** A leader's Stock Token moved by plain transfer (AlonqReactive.TransferIgnored, on Reactive Network). */
+export const leaderTransfer = onchainTable(
+  "leader_transfer",
+  (t) => ({
+    id: t.text().primaryKey(),
+    leader: t.hex().notNull(),
+    token: t.hex().notNull(),
+    counterparty: t.hex().notNull(),
+    amount: t.bigint().notNull(),
+    received: t.boolean().notNull(),
+    originTx: t.hex().notNull(),
+    time: t.integer().notNull(),
+  }),
+  (t) => ({ leaderIdx: index().on(t.leader) }),
 );
 
 /** The leader's side of a copied trade (AlonqExecutor.TradeProcessed, first batch). */

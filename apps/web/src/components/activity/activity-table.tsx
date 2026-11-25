@@ -45,25 +45,27 @@ export function ActivityTable({
             <th scope="col" className="pb-2 font-normal">Stock</th>
             <th scope="col" className="pb-2 text-right font-normal">Leader&apos;s size</th>
             <th scope="col" className="pb-2 pl-6 font-normal">Your result</th>
-            <th scope="col" className="pb-2 text-right font-normal">Tx</th>
+            <th scope="col" className="pb-2 text-right font-normal">Transactions</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((r) => {
-            const d = describe(r);
+            const leaderName = r.leader ? (names[r.leader.toLowerCase()] ?? shortAddr(r.leader)) : "The leader";
+            const d = describe(r, leaderName);
             return (
               <tr key={r.id} className="border-t border-hairline align-top">
                 <td className="tabular-nums whitespace-nowrap py-3 text-muted">{time.format(new Date(r.time * 1000))}</td>
                 {showVault && <td className="py-3">{showVault(r.vault)}</td>}
-                <td className="py-3">{r.leader ? names[r.leader.toLowerCase()] ?? shortAddr(r.leader) : "—"}</td>
+                <td className="py-3">{r.leader ? leaderName : "—"}</td>
                 <td className="py-3 font-medium">{d.side ?? "—"}</td>
                 <td className="py-3 font-semibold">{d.stock ?? "—"}</td>
                 <td className="tabular-nums py-3 text-right">{d.leaderSize ?? "—"}</td>
-                <td className={twMerge("py-3 pl-6 font-medium", d.tone === "copied" ? "text-forest" : d.tone === "stop" ? "text-persimmon-ink" : "text-body")}>{d.result}</td>
-                <td className="py-3 text-right">
-                  <a href={`${explorer}/tx/${r.tx}`} target="_blank" rel="noreferrer" aria-label={`Transaction ${r.tx}`} className="inline-flex items-center gap-0.5 font-mono text-[12px] underline underline-offset-4">
-                    {r.tx.slice(0, 8)}… <ArrowUpRight size={13} strokeWidth={2} aria-hidden="true" />
-                  </a>
+                <td className={twMerge("py-3 pl-6 font-medium", d.tone === "copied" ? "text-forest" : d.tone === "stop" ? "text-persimmon-ink" : d.tone === "transfer" ? "text-muted" : "text-body")}>{d.result}</td>
+                <td className="whitespace-nowrap py-3 text-right">
+                  <span className="inline-flex flex-col items-end gap-1">
+                    {r.originTx && /^0x[0-9a-fA-F]{64}$/.test(r.originTx) && <TxA hash={r.originTx} label="Leader" />}
+                    {r.tx && <TxA hash={r.tx} label="Vault" />}
+                  </span>
                 </td>
               </tr>
             );
@@ -71,5 +73,14 @@ export function ActivityTable({
         </tbody>
       </table>
     </div>
+  );
+}
+
+function TxA({ hash, label }: { hash: string; label: string }) {
+  return (
+    <a href={`${explorer}/tx/${hash}`} target="_blank" rel="noreferrer" aria-label={`${label} transaction ${hash}`} className="inline-flex items-center gap-0.5 text-[12.5px] font-medium underline underline-offset-4">
+      {label} <span className="font-mono text-[11.5px] text-muted">{hash.slice(0, 6)}…</span>
+      <ArrowUpRight size={13} strokeWidth={2} aria-hidden="true" />
+    </a>
   );
 }

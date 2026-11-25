@@ -10,6 +10,10 @@ import dev from "../../../contracts/deployments/dev-base-sepolia-lasna.json";
  */
 export type VaultsConfig = {
   chain: "baseSepolia" | "robinhood";
+  /** AlonqReactive on Reactive Network (TransferIgnored), and where to start reading it. */
+  reactive: Address;
+  reactiveRpc: string;
+  reactiveStartBlock: number;
   rpc: string;
   factory: Address;
   executor: Address;
@@ -24,6 +28,9 @@ function config(): VaultsConfig {
     if (!process.env.VAULT_FACTORY || !process.env.EXECUTOR) throw new Error("VAULTS_CHAIN=robinhood needs VAULT_FACTORY and EXECUTOR");
     return {
       chain: "robinhood",
+      reactive: (process.env.ALONQ_REACTIVE ?? "0x0000000000000000000000000000000000000000") as Address,
+      reactiveRpc: process.env.PONDER_RPC_URL_1597 ?? "https://mainnet-rpc.rnk.dev/",
+      reactiveStartBlock: Number(process.env.REACTIVE_START_BLOCK ?? 0),
       rpc: "",
       factory: process.env.VAULT_FACTORY as Address,
       executor: process.env.EXECUTOR as Address,
@@ -33,6 +40,9 @@ function config(): VaultsConfig {
   }
   return {
     chain: "baseSepolia",
+    reactive: dev.reactive as Address,
+    reactiveRpc: process.env.PONDER_RPC_URL_5318007 ?? "https://lasna-rpc.rnk.dev/",
+    reactiveStartBlock: Number(process.env.REACTIVE_START_BLOCK ?? dev.reactiveStartBlock),
     rpc: process.env.PONDER_RPC_URL_84532 ?? "https://sepolia.base.org",
     factory: dev.factory as Address,
     executor: dev.executor as Address,
@@ -43,3 +53,4 @@ function config(): VaultsConfig {
 
 export const vaults = config();
 export const BASE_SEPOLIA_ID = dev.destChainId;
+export const REACTIVE_CHAIN_ID = dev.reactiveChainId;

@@ -1,5 +1,6 @@
 import { ponder, type Context } from "ponder:registry";
-import { leaderTrade, vault, vaultActivity, vaultToken } from "ponder:schema";
+import { leaderTrade, leaderTransfer, vault, vaultActivity, vaultToken } from "ponder:schema";
+import { and, eq } from "ponder";
 import type { Address } from "viem";
 import { Erc20MetaAbi } from "../abis/Alonq";
 
@@ -15,33 +16,53 @@ ponder.on("VaultFactory:VaultCreated", async ({ event, context }) => {
   });
 });
 
-ponder.on("Vault:CopyExecuted", async ({ event, context }) => {
+ponder.on("Vault:Copied", async ({ event, context }) => {
   if (event.args.tradeId === 0n) return; // a stop-loss or close sale: shown as its stop/closed row
-  await token(context, event.args.token);
+  const a = event.args;
+  await token(context, a.token);
   await context.db.insert(vaultActivity).values({
     ...where(event),
     kind: "copied",
-    tradeId: event.args.tradeId,
-    isBuy: event.args.isBuy,
-    token: event.args.token,
-    usdg: event.args.usdgAmount,
-    tokens: event.args.tokenAmount,
+    tradeId: a.tradeId,
+    leader: a.leader,
+    isBuy: a.isBuy,
+    token: a.token,
+    usdg: a.usdgAmount,
+    tokens: a.tokenAmount,
+    feedPrice: a.feedPrice,
+    guardMode: a.guardMode,
+    latencyBlocks: Number(a.latencyBlocks),
+    originTx: a.originTx,
   });
 });
 
-ponder.on("Vault:CopySkipped", async ({ event, context }) => {
-  await token(context, event.args.token);
+ponder.on("Vault:Skipped", async ({ event, context }) => {
+  const a = event.args;
+  await token(context, a.token);
   await context.db.insert(vaultActivity).values({
     ...where(event),
     kind: "skipped",
-    tradeId: event.args.tradeId,
-    isBuy: event.args.isBuy,
-    token: event.args.token,
-    reason: event.args.reason,
+    tradeId: a.tradeId,
+    leader: a.leader,
+    isBuy: a.isBuy,
+    token: a.token,
+    reason: a.reason,
+    guardMode: a.guardMode,
+    guardBps: Number(a.guardBps),
+    deviationBps: Number(a.deviationBps),
+    originTx: a.originTx,
   });
 });
 
-ponder.on("Vault:StopTriggered", async ({ event, context }) => {
+// The fee follows its copy in the same transaction: attach it to that row.
+ponder.on("Vault:FeeCharged", async ({ event, context }) => {
+  await context.db.sql
+    .update(vaultActivity)
+    .set({ fee: event.args.amount })
+    .where(and(eq(vaultActivity.tx, event.transaction.hash), eq(vaultActivity.vault, event.log.address), eq(vaultActivity.kind, "copied")));
+});
+
+ponder.on("Vault:StopLossTriggered", async ({ event, context }) => {
   await context.db.insert(vaultActivity).values({ ...where(event), kind: "stop", usdg: event.args.value, floor: event.args.floor });
 });
 
@@ -49,11 +70,43 @@ ponder.on("Vault:Closed", async ({ event, context }) => {
   await context.db.insert(vaultActivity).values({ ...where(event), kind: "closed", usdg: event.args.usdgOut });
 });
 
+ponder.on("Executor:CopyFailed", async ({ event, context }) => {
+  const a = event.args;
+  await context.db.insert(vaultActivity).values({
+    ...where(event),
+    vault: a.vault,
+    kind: "failed",
+    tradeId: a.tradeId,
+    leader: a.leader,
+    isBuy: a.isBuy,
+    token: a.token,
+    reason: a.reason,
+    originTx: a.originTx,
+  });
+});
+
 ponder.on("Executor:TradeProcessed", async ({ event, context }) => {
   // One event per batch of followers; the first carries the same trade.
   await context.db
     .insert(leaderTrade)
     .values({ tradeId: event.args.tradeId, leader: event.args.leader, valueOrFraction: event.args.valueOrFraction, time: Number(event.block.timestamp) })
+    .onConflictDoNothing();
+});
+
+ponder.on("Reactive:TransferIgnored", async ({ event, context }) => {
+  const a = event.args;
+  await context.db
+    .insert(leaderTransfer)
+    .values({
+      id: `${event.transaction.hash}-${event.log.logIndex}`,
+      leader: a.leader,
+      token: a.token,
+      counterparty: a.counterparty,
+      amount: a.amount,
+      received: a.received,
+      originTx: a.originTx,
+      time: Number(event.block.timestamp),
+    })
     .onConflictDoNothing();
 });
 

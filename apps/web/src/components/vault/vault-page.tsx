@@ -10,7 +10,8 @@ import { twMerge } from "tailwind-merge";
 import { alonq } from "@/config/contracts";
 import { leaderRegistryAbi, usdgAbi } from "@/config/abis";
 import { fmtUsd, shortAddr } from "@/lib/format";
-import { FIXED_BEHAVIOUR, checkAmount, ruleSentences, unitsToInput } from "@/lib/copy/rules";
+import { checkAmount, ruleSentences, unitsToInput } from "@/lib/copy/rules";
+import { weekendClosed } from "@/lib/copy/engine";
 import { CountUp } from "@/components/traders/count-up";
 import { HoldingsTable } from "@/components/app/holdings-table";
 import { chainId, useVault, type VaultView } from "@/components/app/use-vaults";
@@ -21,7 +22,6 @@ import { CopyPanel, type LeaderSummary } from "@/components/copy/copy-panel";
 import { Sheet } from "@/components/copy/sheet";
 import { FieldError, Note, TxProgress, explorer, linkBtn, primaryBtn, secondaryBtn } from "@/components/copy/ui";
 import { useTx } from "@/components/copy/use-tx";
-import { useMinTrade } from "@/components/copy/use-min-trade";
 import { closeStep, depositSteps, planDeposit, setModeStep } from "@/components/copy/vault-actions";
 
 const created = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
@@ -148,9 +148,12 @@ export function VaultPage({ address }: { address: Address }) {
             {ruleSentences(v.rules).map((s) => (
               <li key={s}>{s}</li>
             ))}
-            <li className="text-body">{FIXED_BEHAVIOUR[0]}</li>
           </ul>
-          <p className="m-0 mt-4 text-[13.5px] text-muted">New rules apply from the next trade.</p>
+          <p className="m-0 mt-4 border-t-2 border-hairline pt-4 text-[14.5px] font-semibold">Copying 24/7</p>
+          {isWeekend() && (
+            <p className="m-0 mt-1 text-[13.5px] text-muted">It&apos;s the weekend: prices are compared to Friday&apos;s close, with your weekend price check.</p>
+          )}
+          <p className="m-0 mt-2 text-[13.5px] text-muted">New rules apply from the next trade.</p>
         </Card>
       </div>
 
@@ -179,6 +182,9 @@ export function VaultPage({ address }: { address: Address }) {
 }
 
 const toUsd = (units: bigint) => Number(units) / 1e6;
+
+/** The weekend as the contracts define it (Friday 20:00 to Sunday 20:00, New York). */
+const isWeekend = () => weekendClosed(Math.floor(Date.now() / 1000));
 
 function Num({ label, tone, children }: { label: string; tone?: string; children: ReactNode }) {
   return (
@@ -256,7 +262,7 @@ function Actions({ vault: v, leaderName, onChanged }: { vault: VaultView; leader
 function AddFunds({ vault: v, onDone }: { vault: VaultView; onDone: () => Promise<void> }) {
   const config = useConfig();
   const { address } = useAccount();
-  const minTrade = useMinTrade();
+  const minTrade = v.rules.minTradeUsd;
   const balance = useReadContract({ chainId, address: alonq.usdg, abi: usdgAbi, functionName: "balanceOf", args: address ? [address] : undefined, query: { enabled: !!address } });
   const [amount, setAmount] = useState("");
   const [touched, setTouched] = useState(false);

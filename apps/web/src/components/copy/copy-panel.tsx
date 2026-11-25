@@ -6,19 +6,20 @@ import { useAccount, useBalance, useConfig, useReadContract, useSwitchChain } fr
 import { waitForTransactionReceipt, writeContract } from "wagmi/actions";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useConnectModal } from "@rainbow-me/rainbowkit";
-import { parseUnits, type Address } from "viem";
+import { parseUnits, type Address, type Hex } from "viem";
 import { X } from "lucide-react";
 import { twMerge } from "tailwind-merge";
 import { gsap } from "@/lib/gsap";
 import { appChains, isDev } from "@/config/chains";
 import { alonq } from "@/config/contracts";
-import { usdgAbi } from "@/config/abis";
+import { configAbi, usdgAbi } from "@/config/abis";
 import { fmtEth, fmtUsd, shortAddr } from "@/lib/format";
 import { signedPct } from "@/lib/traders/format";
 import {
-  CLOSED_BAND_BPS,
+  DEFAULT_MIN_TRADE,
   FIXED_BEHAVIOUR,
-  pctToBps,
+  MAX_GUARD_PCT,
+  parseUsd,
   PRESET_LABELS,
   checkAmount,
   fromRules,
@@ -42,7 +43,6 @@ import { FieldError, InlineInput, Note, Progress, Segmented, TxProgress, linkBtn
 import { useTx } from "./use-tx";
 import { createSteps, createdVault, planCreate, setRulesStep } from "./vault-actions";
 import { VaultChecklist } from "./vault-checklist";
-import { useMinTrade } from "./use-min-trade";
 
 const target = appChains[0];
 /** Enough native gas for a few vault actions (create, deposit, rule changes, withdraw). */
@@ -186,7 +186,8 @@ function Body({
   const { openConnectModal } = useConnectModal();
   const { switchChain, isPending: switching } = useSwitchChain();
   const eligibility = useEligibility(address);
-  const minTrade = useMinTrade();
+  // The amount must cover at least one copy: the default smallest copy (the Rules step can change it).
+  const minTrade = parseUsd(DEFAULT_MIN_TRADE)!;
   const edit = mode.kind === "edit";
 
   const [screen, setScreen] = useState<Screen>(edit ? "rules" : "amount");
@@ -226,7 +227,7 @@ function Body({
   } else if (!edit && !eligibility.passed) {
     content = (
       <Section title="Before you start">
-        <EligibilityStep onConfirm={eligibility.confirm} />
+        <EligibilityStep address={address!} onSigned={eligibility.save} />
       </Section>
     );
   } else if (screen === "amount") {
@@ -243,7 +244,7 @@ function Body({
         minTrade={minTrade}
         onNext={(units) => {
           // A preset's stop-loss follows the deposit; custom values stay as typed.
-          if (preset !== "custom") setForm((f) => presetForm(preset, units, f.skipClosed));
+          if (preset !== "custom") setForm((f) => presetForm(preset, units, f));
           setScreen("rules");
         }}
       />
@@ -255,13 +256,12 @@ function Body({
         form={form}
         preset={preset}
         deposit={deposit}
-        minTrade={minTrade}
         edit={edit}
         onPreset={(p) => {
           onDirty(true);
           if (p === "custom") return setCustom(true);
           setCustom(false);
-          setForm((f) => presetForm(p, deposit, f.skipClosed));
+          setForm((f) => presetForm(p, deposit, f));
         }}
         onChange={(patch) => {
           setCustom(false);
@@ -275,7 +275,7 @@ function Body({
               vault={mode.vault}
               current={mode.rules}
               next={form}
-              errors={ruleErrors(form, deposit, minTrade)}
+              errors={ruleErrors(form, deposit)}
               tx={tx}
               onSaved={() => {
                 onDirty(false);
@@ -294,6 +294,7 @@ function Body({
         owner={address!}
         form={form}
         deposit={deposit}
+        eligibility={eligibility.proof}
         tx={tx}
         onEdit={setScreen}
         onCreated={() => onDirty(false)}
@@ -478,7 +479,6 @@ function RulesStep({
   form,
   preset,
   deposit,
-  minTrade,
   edit,
   onPreset,
   onChange,
@@ -490,7 +490,6 @@ function RulesStep({
   form: RuleForm;
   preset: Preset;
   deposit: bigint;
-  minTrade: bigint;
   edit: boolean;
   onPreset: (p: Preset) => void;
   onChange: (patch: Partial<RuleForm>) => void;
@@ -499,9 +498,9 @@ function RulesStep({
   save?: ReactNode;
 }) {
   const [tried, setTried] = useState(false);
-  const errors = ruleErrors(form, deposit, minTrade);
+  const errors = ruleErrors(form, deposit);
   const shown: RuleErrors = tried ? errors : Object.fromEntries(Object.entries(errors).filter(([k]) => form[k as keyof RuleForm] !== "")) as RuleErrors;
-  const example = tradeExample(form, leader.name, leader.medianTradeUsd, leader.topTicker, deposit, minTrade);
+  const example = tradeExample(form, leader.name, leader.medianTradeUsd, leader.topTicker, deposit);
 
   return (
     <Section title={edit ? "Your rules" : "Set your rules"} lead={edit ? "New rules apply from the next trade." : "Pick a starting point, then change any number."}>
@@ -520,8 +519,16 @@ function RulesStep({
           </span>
           {example && <span className="mt-1 block text-[14px] font-normal leading-snug text-body">{example}</span>}
         </Rule>
-        <Rule title="Price guard" error={shown.guardPct}>
-          Skip if the price is more than <InlineInput label="Price guard, percent" value={form.guardPct} error={shown.guardPct} onChange={(v) => onChange({ guardPct: v })} />% from the stock&apos;s real price.
+        <Rule title="Price check, weekdays" error={shown.weekdayGuardPct}>
+          On weekdays, skip if the price is more than{" "}
+          <InlineInput label="Weekday price check, percent" value={form.weekdayGuardPct} error={shown.weekdayGuardPct} onChange={(v) => onChange({ weekdayGuardPct: v })} />% from the
+          stock&apos;s real price.
+        </Rule>
+        <Rule title="Price check, weekends and overnight" error={shown.offHoursGuardPct}>
+          On weekends and overnight, compare to the last real price and skip beyond{" "}
+          <InlineInput label="Weekend and overnight price check, percent" value={form.offHoursGuardPct} error={shown.offHoursGuardPct} onChange={(v) => onChange({ offHoursGuardPct: v })} />
+          %.
+          <span className="mt-1 block text-[14px] font-normal leading-snug text-body">Both are capped at {MAX_GUARD_PCT}%. The check happens inside the swap itself.</span>
         </Rule>
         <Rule title="Concentration" error={shown.stockPct}>
           At most <InlineInput label="Most in one stock, percent" value={form.stockPct} error={shown.stockPct} onChange={(v) => onChange({ stockPct: v })} />% of the vault in one stock.
@@ -533,20 +540,12 @@ function RulesStep({
             {form.stopUsd.trim() === "0" ? "Off. Enter an amount to turn it on." : "Checked on a regular schedule, not on every price move. 0 turns it off."}
           </span>
         </Rule>
-        <Rule title="Market closed">
-          <label className="flex cursor-pointer items-start gap-3">
-            <input type="checkbox" checked={form.skipClosed} onChange={(e) => onChange({ skipClosed: e.target.checked })} className="mt-[7px] size-[18px] shrink-0 cursor-pointer accent-forest" />
-            <span>Skip trades while the stock market is closed.</span>
-          </label>
-          {!form.skipClosed && (
-            <span className="mt-1 block text-[14px] font-normal leading-snug text-body">
-              Trades are copied while it&apos;s closed, with a tighter price guard of {Math.min(CLOSED_BAND_BPS, pctToBps(form.guardPct) || CLOSED_BAND_BPS) / 100}%.
-            </span>
-          )}
+        <Rule title="Smallest copy" error={shown.minTradeUsd}>
+          Skip copies smaller than <InlineInput label="Smallest copy, dollars" prefix="$" value={form.minTradeUsd} error={shown.minTradeUsd} onChange={(v) => onChange({ minTradeUsd: v })} />.
         </Rule>
         <Rule title="Sells">
           <span>{FIXED_BEHAVIOUR[0]}</span>
-          <span className="mt-1 block text-[14px] font-normal leading-snug text-muted">Always on. Every vault follows the trader out of a position.</span>
+          <span className="mt-1 block text-[14px] font-normal leading-snug text-muted">Always on, so your vault follows the leader out of a position.</span>
         </Rule>
       </div>
 
@@ -651,6 +650,7 @@ function ReviewStep({
   owner,
   form,
   deposit,
+  eligibility,
   tx,
   onEdit,
   onCreated,
@@ -660,6 +660,7 @@ function ReviewStep({
   owner: Address;
   form: RuleForm;
   deposit: bigint;
+  eligibility: Hex;
   tx: ReturnType<typeof useTx>;
   onEdit: (s: Screen) => void;
   onCreated: () => void;
@@ -670,6 +671,7 @@ function ReviewStep({
   const rules = toRules(form);
   const [vault, setVault] = useState<Address | null>(null);
   const [labels, setLabels] = useState<string[]>([]);
+  const fee = useReadContract({ chainId, address: alonq.config, abi: configAbi, functionName: "fee" });
   const plan = useQuery({
     queryKey: ["create-plan", owner, deposit.toString()],
     queryFn: () => planCreate(config, owner, deposit),
@@ -680,7 +682,7 @@ function ReviewStep({
   async function start() {
     const fresh = await planCreate(config, owner, deposit).catch(() => plan.data);
     if (!fresh) return;
-    const steps = createSteps(config, fresh, owner, leader.address, rules, deposit);
+    const steps = createSteps(config, fresh, owner, leader.address, rules, deposit, eligibility);
     setLabels(steps.map((x) => x.label));
     const receipts = await tx.run(steps);
     if (!receipts) return;
@@ -714,11 +716,12 @@ function ReviewStep({
             {ruleSentences(rules).map((t) => (
               <li key={t}>{t}</li>
             ))}
-            <li className="text-body">{FIXED_BEHAVIOUR[0]}</li>
           </ul>
         </Row>
         <Row label="Fee">
-          <span className="text-[15px]">No fee</span>
+          <span className="text-[15px]">
+            {fee.data ? `Fee: ${fmtUsd(fee.data[0])} per copied trade. Skipped trades are free.` : "Checking the fee…"}
+          </span>
         </Row>
       </dl>
 

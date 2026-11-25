@@ -1,51 +1,63 @@
+import { buySize } from "./engine";
+
 /**
  * Copy rules: what the follower types, what the vault stores, and the sentences in between. Pure, so the
  * panel, the vault page and the tests share one source of truth.
  *
  * The vault's `Rules` struct (contracts/src/libraries/AlonqTypes.sol) holds amounts in USDG units (6
- * decimals) and ratios in basis points. `RulesLib.validate` rejects: copyBps 0 or > 100%, maxPerTrade 0,
- * bandBps 0 or > 5%, maxTokenBps 0 or > 100%, closedMode > 1, closedBandBps > bandBps, and closedMode 1
- * with closedBandBps 0. The form validation below is stricter, never looser.
+ * decimals) and ratios in basis points. `RulesLib.validate` rejects: copyBps or maxPerStockBps 0 or > 100%,
+ * either guard 0 or > 5%, minTradeUsd 0 and maxPerTradeUsd 0. The form validation is stricter, never looser.
  */
 
 export const USDG_DECIMALS = 6;
 const UNIT = 10n ** BigInt(USDG_DECIMALS);
 const BPS = 10_000;
-/** RulesLib.MAX_BAND_BPS. */
+/** RulesLib.MAX_GUARD_BPS: no price guard may be wider than 5%. */
 export const MAX_GUARD_PCT = 5;
-/** The tighter band a vault uses while the market is closed, if the follower copies then. */
-export const CLOSED_BAND_BPS = 50;
+/** The default smallest copy. */
+export const DEFAULT_MIN_TRADE = "5";
 
 /** The on-chain struct, as viem encodes and decodes it. */
 export type Rules = {
   copyBps: number;
-  maxPerTrade: bigint;
-  bandBps: number;
-  maxTokenBps: number;
-  stopFloor: bigint;
-  closedMode: number;
-  closedBandBps: number;
+  maxPerStockBps: number;
+  weekdayGuardBps: number;
+  offHoursGuardBps: number;
+  followSells: boolean;
+  maxPerTradeUsd: bigint;
+  stopLossFloorUsd: bigint;
+  minTradeUsd: bigint;
 };
 
 /** The rules as typed into the sentences. Strings, so half-typed numbers survive. */
 export type RuleForm = {
   copyPct: string;
   maxPerTrade: string;
-  guardPct: string;
+  weekdayGuardPct: string;
+  offHoursGuardPct: string;
   stockPct: string;
   /** Stop-loss floor in dollars; "0" turns it off. */
   stopUsd: string;
-  skipClosed: boolean;
+  minTradeUsd: string;
+  /** Not a control (always on in the app); kept so editing a vault never changes it. */
+  followSells: boolean;
 };
 
 export type PresetKey = "careful" | "balanced";
 export type Preset = PresetKey | "custom";
 
-type PresetValues = { copyPct: number; maxPerTrade: number; guardPct: number; stockPct: number; stopShare: number };
+type PresetValues = {
+  copyPct: number;
+  maxPerTrade: number;
+  weekdayGuardPct: number;
+  offHoursGuardPct: number;
+  stockPct: number;
+  stopShare: number;
+};
 
 export const PRESETS: Record<PresetKey, PresetValues> = {
-  careful: { copyPct: 5, maxPerTrade: 10, guardPct: 0.5, stockPct: 25, stopShare: 0.85 },
-  balanced: { copyPct: 10, maxPerTrade: 25, guardPct: 1, stockPct: 40, stopShare: 0.8 },
+  careful: { copyPct: 5, maxPerTrade: 10, weekdayGuardPct: 0.5, offHoursGuardPct: 1.5, stockPct: 25, stopShare: 0.85 },
+  balanced: { copyPct: 10, maxPerTrade: 25, weekdayGuardPct: 1, offHoursGuardPct: 2, stockPct: 40, stopShare: 0.8 },
 };
 
 export const PRESET_LABELS: Record<Preset, string> = { careful: "Careful", balanced: "Balanced", custom: "Custom" };
@@ -89,15 +101,17 @@ const cents = (units: bigint) => (units / 10_000n) * 10_000n;
 // ------------------------------------------------------------------------------------------ presets
 
 /** The form a preset fills in, with the stop-loss as a share of this deposit. */
-export function presetForm(key: PresetKey, deposit: bigint, skipClosed = true): RuleForm {
+export function presetForm(key: PresetKey, deposit: bigint, keep?: Pick<RuleForm, "minTradeUsd" | "followSells">): RuleForm {
   const p = PRESETS[key];
   return {
     copyPct: String(p.copyPct),
     maxPerTrade: String(p.maxPerTrade),
-    guardPct: String(p.guardPct),
+    weekdayGuardPct: String(p.weekdayGuardPct),
+    offHoursGuardPct: String(p.offHoursGuardPct),
     stockPct: String(p.stockPct),
     stopUsd: unitsToInput(stopFor(deposit, p.stopShare)),
-    skipClosed,
+    minTradeUsd: keep?.minTradeUsd ?? DEFAULT_MIN_TRADE,
+    followSells: keep?.followSells ?? true,
   };
 }
 
@@ -106,14 +120,15 @@ export function stopFor(deposit: bigint, share: number): bigint {
   return cents((deposit * BigInt(Math.round(share * BPS))) / BigInt(BPS));
 }
 
-/** Which preset the form matches exactly, or "custom" once any field differs. */
+/** Which preset the form matches exactly, or "custom" once any preset field differs. */
 export function presetOf(f: RuleForm, deposit: bigint): Preset {
   for (const key of Object.keys(PRESETS) as PresetKey[]) {
-    const p = presetForm(key, deposit, f.skipClosed);
+    const p = presetForm(key, deposit);
     const same =
       num(f.copyPct) === num(p.copyPct) &&
       parseUsd(f.maxPerTrade) === parseUsd(p.maxPerTrade) &&
-      num(f.guardPct) === num(p.guardPct) &&
+      num(f.weekdayGuardPct) === num(p.weekdayGuardPct) &&
+      num(f.offHoursGuardPct) === num(p.offHoursGuardPct) &&
       num(f.stockPct) === num(p.stockPct) &&
       parseUsd(f.stopUsd) === parseUsd(p.stopUsd);
     if (same) return key;
@@ -123,25 +138,30 @@ export function presetOf(f: RuleForm, deposit: bigint): Preset {
 
 // ---------------------------------------------------------------------------------------- validation
 
-export type RuleErrors = Partial<Record<Exclude<keyof RuleForm, "skipClosed">, string>>;
+export type RuleErrors = Partial<Record<Exclude<keyof RuleForm, "followSells">, string>>;
 
 const fmt = (units: bigint) => `$${unitsToInput(units)}`;
 
-/**
- * Errors next to each field, in the sentences' words. Mirrors RulesLib.validate, plus: the per-trade cap and
- * the deposit reach the vault's minimum trade, and the stop-loss sits below the deposit.
- */
-export function ruleErrors(f: RuleForm, deposit: bigint, minTrade: bigint): RuleErrors {
+const guardError = (pct: string) => {
+  const bps = pctToBps(pct);
+  return bps >= 1 && bps <= MAX_GUARD_PCT * 100 ? undefined : `Use a price check between 0.01% and ${MAX_GUARD_PCT}%.`;
+};
+
+/** Errors next to each field, in the sentences' words. Mirrors RulesLib.validate, and stricter where it helps. */
+export function ruleErrors(f: RuleForm, deposit: bigint): RuleErrors {
   const e: RuleErrors = {};
   const copy = pctToBps(f.copyPct);
   if (!(copy >= 1 && copy <= BPS)) e.copyPct = "Copy between 0.01% and 100% of each trade.";
 
+  const min = parseUsd(f.minTradeUsd);
+  if (min === null || min === 0n) e.minTradeUsd = "Enter the smallest copy in dollars, more than $0.";
+
   const cap = parseUsd(f.maxPerTrade);
   if (cap === null || cap === 0n) e.maxPerTrade = "Enter a dollar amount per trade.";
-  else if (cap < minTrade) e.maxPerTrade = `The vault's smallest trade is ${fmt(minTrade)}, so the cap must be at least that.`;
+  else if (min && cap < min) e.maxPerTrade = `The cap must be at least your ${fmt(min)} minimum, or nothing would copy.`;
 
-  const guard = pctToBps(f.guardPct);
-  if (!(guard >= 1 && guard <= MAX_GUARD_PCT * 100)) e.guardPct = `Use a price guard between 0.01% and ${MAX_GUARD_PCT}%.`;
+  e.weekdayGuardPct = guardError(f.weekdayGuardPct);
+  e.offHoursGuardPct = guardError(f.offHoursGuardPct);
 
   const stock = pctToBps(f.stockPct);
   if (!(stock >= 1 && stock <= BPS)) e.stockPct = "Use a per-stock limit between 0.01% and 100%.";
@@ -149,18 +169,19 @@ export function ruleErrors(f: RuleForm, deposit: bigint, minTrade: bigint): Rule
   const stop = parseUsd(f.stopUsd);
   if (stop === null) e.stopUsd = "Enter a dollar amount, or 0 for no stop-loss.";
   else if (deposit > 0n && stop >= deposit) e.stopUsd = `The stop-loss must be below the ${fmt(deposit)} you're putting in.`;
+  for (const k of Object.keys(e) as (keyof RuleErrors)[]) if (e[k] === undefined) delete e[k];
   return e;
 }
 
 export type AmountCheck = { units: bigint | null; error: string | null };
 
-/** The vault amount: more than 0, no more than the wallet holds, and at least the vault's minimum trade. */
+/** The vault amount: more than 0, no more than the wallet holds, and at least the smallest copy. */
 export function checkAmount(s: string, balance: bigint | undefined, minTrade: bigint): AmountCheck {
   if (s.trim() === "") return { units: null, error: "Enter an amount." };
   const units = parseUsd(s);
   if (units === null) return { units: null, error: "Use a dollar amount with at most 6 decimals." };
   if (units === 0n) return { units, error: "Enter more than $0." };
-  if (units < minTrade) return { units, error: `The smallest vault is ${fmt(minTrade)}, the vault's minimum trade.` };
+  if (units < minTrade) return { units, error: `The smallest vault is ${fmt(minTrade)}, the smallest copy it can make.` };
   if (balance !== undefined && units > balance) return { units, error: `That's more than the ${fmt(balance)} USDG in your wallet.` };
   return { units, error: null };
 }
@@ -169,15 +190,15 @@ export function checkAmount(s: string, balance: bigint | undefined, minTrade: bi
 
 /** The struct the vault stores. Call only with a form that has no ruleErrors. */
 export function toRules(f: RuleForm): Rules {
-  const bandBps = pctToBps(f.guardPct);
   return {
     copyBps: pctToBps(f.copyPct),
-    maxPerTrade: parseUsd(f.maxPerTrade) ?? 0n,
-    bandBps,
-    maxTokenBps: pctToBps(f.stockPct),
-    stopFloor: parseUsd(f.stopUsd) ?? 0n,
-    closedMode: f.skipClosed ? 0 : 1,
-    closedBandBps: f.skipClosed ? 0 : Math.min(CLOSED_BAND_BPS, bandBps),
+    maxPerStockBps: pctToBps(f.stockPct),
+    weekdayGuardBps: pctToBps(f.weekdayGuardPct),
+    offHoursGuardBps: pctToBps(f.offHoursGuardPct),
+    followSells: f.followSells,
+    maxPerTradeUsd: parseUsd(f.maxPerTrade) ?? 0n,
+    stopLossFloorUsd: parseUsd(f.stopUsd) ?? 0n,
+    minTradeUsd: parseUsd(f.minTradeUsd) ?? 0n,
   };
 }
 
@@ -185,38 +206,28 @@ export function toRules(f: RuleForm): Rules {
 export function fromRules(r: Rules): RuleForm {
   return {
     copyPct: bpsToPct(r.copyBps),
-    maxPerTrade: unitsToInput(r.maxPerTrade),
-    guardPct: bpsToPct(r.bandBps),
-    stockPct: bpsToPct(r.maxTokenBps),
-    stopUsd: unitsToInput(r.stopFloor),
-    skipClosed: r.closedMode === 0,
+    maxPerTrade: unitsToInput(r.maxPerTradeUsd),
+    weekdayGuardPct: bpsToPct(r.weekdayGuardBps),
+    offHoursGuardPct: bpsToPct(r.offHoursGuardBps),
+    stockPct: bpsToPct(r.maxPerStockBps),
+    stopUsd: unitsToInput(r.stopLossFloorUsd),
+    minTradeUsd: unitsToInput(r.minTradeUsd),
+    followSells: r.followSells,
   };
 }
 
 /** Whether two rule sets would store the same thing (no transaction needed). */
 export const sameRules = (a: Rules, b: Rules) =>
   a.copyBps === b.copyBps &&
-  a.maxPerTrade === b.maxPerTrade &&
-  a.bandBps === b.bandBps &&
-  a.maxTokenBps === b.maxTokenBps &&
-  a.stopFloor === b.stopFloor &&
-  a.closedMode === b.closedMode &&
-  a.closedBandBps === b.closedBandBps;
+  a.maxPerStockBps === b.maxPerStockBps &&
+  a.weekdayGuardBps === b.weekdayGuardBps &&
+  a.offHoursGuardBps === b.offHoursGuardBps &&
+  a.followSells === b.followSells &&
+  a.maxPerTradeUsd === b.maxPerTradeUsd &&
+  a.stopLossFloorUsd === b.stopLossFloorUsd &&
+  a.minTradeUsd === b.minTradeUsd;
 
 // ------------------------------------------------------------------------------------------ examples
-
-/**
- * What the vault would spend copying a buy of `leaderUsd` dollars: the copy share, capped per trade and by
- * the vault's cash, or nothing when it falls under the minimum trade (as AlonqVault._buySize).
- */
-export function copySize(r: Pick<Rules, "copyBps" | "maxPerTrade">, leaderUsd: number, cash: bigint, minTrade: bigint) {
-  const leader = BigInt(Math.max(0, Math.round(leaderUsd * 1e6)));
-  let target = (leader * BigInt(r.copyBps)) / BigInt(BPS);
-  const capped = target > r.maxPerTrade;
-  if (capped) target = r.maxPerTrade;
-  if (target > cash) target = cash;
-  return { units: target, capped, tooSmall: target < minTrade };
-}
 
 /** Median of the trader's trade sizes in dollars, or null with no trades. */
 export function medianUsd(sizes: readonly number[]): number | null {
@@ -232,17 +243,25 @@ const money = (units: bigint) => {
   return `$${n.toLocaleString("en-US", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
 };
 
-/** "If Solid Ermine buys $384 of COIN, you buy $25." from the trader's median trade. */
-export function tradeExample(f: RuleForm, leaderName: string, medianTradeUsd: number | null, ticker: string | null, deposit: bigint, minTrade: bigint): string | null {
-  if (medianTradeUsd === null) return null;
+/**
+ * "If Solid Ermine buys $384 of COIN, you buy $25." from the trader's median trade, sized exactly as the vault
+ * does it (lib/copy/engine.ts), against a fresh vault holding only this deposit.
+ */
+export function tradeExample(f: RuleForm, leaderName: string, medianTradeUsd: number | null, ticker: string | null, deposit: bigint): string | null {
+  if (medianTradeUsd === null || deposit === 0n) return null;
   const copyBps = pctToBps(f.copyPct);
   const cap = parseUsd(f.maxPerTrade);
-  if (!(copyBps >= 1) || cap === null) return null;
-  const s = copySize({ copyBps, maxPerTrade: cap }, medianTradeUsd, deposit, minTrade);
+  const min = parseUsd(f.minTradeUsd);
+  const stock = pctToBps(f.stockPct);
+  if (!(copyBps >= 1) || cap === null || min === null || !(stock >= 1)) return null;
+  const leaderUsd = BigInt(Math.max(0, Math.round(medianTradeUsd * 1e6)));
+  const s = buySize({ copyBps, maxPerTradeUsd: cap, maxPerStockBps: stock, minTradeUsd: min }, leaderUsd, { value: deposit, inStock: 0n, cash: deposit });
   const what = ticker ? ` of ${ticker}` : "";
   const head = `If ${leaderName} buys ${dollars(medianTradeUsd)}${what}`;
-  if (s.tooSmall) return `${head}, your share is under the ${money(minTrade)} minimum, so that trade is skipped.`;
-  return `${head}, you buy ${money(s.units)}${s.capped ? " (your cap)" : ""}.`;
+  if (s.skip === "TooSmall") return `${head}, your share is under your ${money(min)} minimum, so that trade is skipped.`;
+  if (s.skip) return `${head}, your limits leave less than your ${money(min)} minimum, so that trade is skipped.`;
+  const capped = s.size === cap && (leaderUsd * BigInt(copyBps)) / 10_000n > cap;
+  return `${head}, you buy ${money(s.size)}${capped ? " (your cap)" : ""}.`;
 }
 
 // ----------------------------------------------------------------------------------------- sentences
@@ -250,18 +269,18 @@ export function tradeExample(f: RuleForm, leaderName: string, medianTradeUsd: nu
 /** A vault's rules read back as the sentences the follower agreed to. */
 export function ruleSentences(r: Rules): string[] {
   return [
-    `Copy ${bpsToPct(r.copyBps)}% of each trade, up to ${money(r.maxPerTrade)} per trade.`,
-    `Skip if the price is more than ${bpsToPct(r.bandBps)}% from the stock's real price.`,
-    `At most ${bpsToPct(r.maxTokenBps)}% of the vault in one stock.`,
-    r.stopFloor > 0n ? `Sell everything and stop if the vault falls below ${money(r.stopFloor)}.` : "No stop-loss.",
-    r.closedMode === 0
-      ? "Skip trades while the stock market is closed."
-      : `Copy while the stock market is closed, with a tighter ${bpsToPct(r.closedBandBps)}% price guard.`,
+    `Copy ${bpsToPct(r.copyBps)}% of each trade, up to ${money(r.maxPerTradeUsd)} per trade.`,
+    `On weekdays, skip if the price is more than ${bpsToPct(r.weekdayGuardBps)}% from the stock's real price.`,
+    `On weekends and overnight, compare to the last real price and skip beyond ${bpsToPct(r.offHoursGuardBps)}%.`,
+    `At most ${bpsToPct(r.maxPerStockBps)}% of the vault in one stock.`,
+    `Skip copies smaller than ${money(r.minTradeUsd)}.`,
+    r.stopLossFloorUsd > 0n ? `Sell everything and stop if the vault falls below ${money(r.stopLossFloorUsd)}.` : "No stop-loss.",
+    r.followSells ? "When the leader sells, sell the same share of your position." : "The leader's sells aren't copied.",
   ];
 }
 
 /** Behaviour every vault has; not settings, so shown as plain text rather than inputs. */
 export const FIXED_BEHAVIOUR = [
-  "When the trader sells, your vault sells the same share of its position.",
-  "Only trades made after your vault is created are copied, not the trader's existing holdings.",
+  "When the leader sells, sell the same share of your position.",
+  "Only trades made after your vault is created are copied, not the leader's existing holdings.",
 ] as const;

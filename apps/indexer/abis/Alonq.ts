@@ -16,32 +16,50 @@ export const VaultFactoryAbi = [
 export const VaultAbi = [
   {
     type: "event",
-    name: "CopyExecuted",
+    name: "Copied",
     inputs: [
       { name: "tradeId", type: "uint256", indexed: true },
+      { name: "leader", type: "address", indexed: true },
       { name: "token", type: "address", indexed: true },
       { name: "isBuy", type: "bool", indexed: false },
       { name: "usdgAmount", type: "uint256", indexed: false },
       { name: "tokenAmount", type: "uint256", indexed: false },
-      { name: "price", type: "uint256", indexed: false },
+      { name: "feedPrice", type: "uint256", indexed: false },
+      { name: "guardMode", type: "uint8", indexed: false },
+      { name: "latencyBlocks", type: "uint256", indexed: false },
+      { name: "originTx", type: "bytes32", indexed: false },
     ],
   },
   {
     type: "event",
-    name: "CopySkipped",
+    name: "Skipped",
     inputs: [
       { name: "tradeId", type: "uint256", indexed: true },
+      { name: "leader", type: "address", indexed: true },
       { name: "token", type: "address", indexed: true },
       { name: "isBuy", type: "bool", indexed: false },
       { name: "reason", type: "uint8", indexed: false },
+      { name: "guardMode", type: "uint8", indexed: false },
+      { name: "guardBps", type: "uint256", indexed: false },
+      { name: "deviationBps", type: "uint256", indexed: false },
+      { name: "originTx", type: "bytes32", indexed: false },
     ],
   },
   {
     type: "event",
-    name: "StopTriggered",
+    name: "StopLossTriggered",
     inputs: [
       { name: "value", type: "uint256", indexed: false },
       { name: "floor", type: "uint256", indexed: false },
+    ],
+  },
+  {
+    type: "event",
+    name: "FeeCharged",
+    inputs: [
+      { name: "tradeId", type: "uint256", indexed: true },
+      { name: "recipient", type: "address", indexed: true },
+      { name: "amount", type: "uint256", indexed: false },
     ],
   },
   { type: "event", name: "Closed", inputs: [{ name: "usdgOut", type: "uint256", indexed: false }] },
@@ -54,9 +72,43 @@ export const ExecutorAbi = [
     inputs: [
       { name: "tradeId", type: "uint256", indexed: true },
       { name: "leader", type: "address", indexed: true },
+      { name: "token", type: "address", indexed: true },
+      { name: "isBuy", type: "bool", indexed: false },
+      { name: "amount", type: "uint256", indexed: false },
+      { name: "valueOrFraction", type: "uint256", indexed: false },
+      { name: "originTx", type: "bytes32", indexed: false },
       { name: "cursor", type: "uint256", indexed: false },
       { name: "processed", type: "uint256", indexed: false },
-      { name: "valueOrFraction", type: "uint256", indexed: false },
+    ],
+  },
+  {
+    type: "event",
+    name: "CopyFailed",
+    inputs: [
+      { name: "vault", type: "address", indexed: true },
+      { name: "tradeId", type: "uint256", indexed: true },
+      { name: "leader", type: "address", indexed: true },
+      { name: "token", type: "address", indexed: false },
+      { name: "isBuy", type: "bool", indexed: false },
+      { name: "reason", type: "uint8", indexed: false },
+      { name: "originTx", type: "bytes32", indexed: false },
+      { name: "revertData", type: "bytes", indexed: false },
+    ],
+  },
+] as const;
+
+/** AlonqReactive, on Reactive Network: a leader's Stock Token moved without a venue on the other side. */
+export const ReactiveAbi = [
+  {
+    type: "event",
+    name: "TransferIgnored",
+    inputs: [
+      { name: "leader", type: "address", indexed: true },
+      { name: "token", type: "address", indexed: true },
+      { name: "counterparty", type: "address", indexed: true },
+      { name: "amount", type: "uint256", indexed: false },
+      { name: "received", type: "bool", indexed: false },
+      { name: "originTx", type: "bytes32", indexed: false },
     ],
   },
 ] as const;

@@ -2,7 +2,7 @@
 
 import type { Config } from "wagmi";
 import { getPublicClient, readContract, signTypedData, writeContract } from "wagmi/actions";
-import { parseEventLogs, parseSignature, toFunctionSelector, type Address, type Hash, type TransactionReceipt } from "viem";
+import { parseEventLogs, parseSignature, toFunctionSelector, type Address, type Hash, type Hex, type TransactionReceipt } from "viem";
 import { alonq } from "@/config/contracts";
 import { factoryAbi, usdgAbi, vaultAbi } from "@/config/abis";
 import { chainId } from "@/components/app/use-vaults";
@@ -10,7 +10,7 @@ import type { Rules } from "@/lib/copy/rules";
 import type { TxStep } from "./use-tx";
 
 const PERMIT_SELECTOR = toFunctionSelector(
-  "createVaultWithPermit(address,(uint16,uint128,uint16,uint16,uint128,uint8,uint16),uint256,uint256,uint8,bytes32,bytes32)",
+  "createVaultWithPermit(address,(uint16,uint16,uint16,uint16,bool,uint128,uint128,uint128),uint256,bytes,(uint256,uint8,bytes32,bytes32))",
 ).slice(2);
 
 /** How USDG reaches the factory: a gasless permit signature, an approval first, or already approved. */
@@ -45,7 +45,16 @@ const approve = (config: Config, spender: Address, amount: bigint): TxStep => ({
   send: () => writeContract(config, { chainId, address: alonq.usdg, abi: usdgAbi, functionName: "approve", args: [spender, amount] }),
 });
 
-export function createSteps(config: Config, plan: FundingPlan, owner: Address, leader: Address, rules: Rules, deposit: bigint): TxStep[] {
+/** @param eligibility The signed attestation for EligibilityRegistry, or "0x" when already attested onchain. */
+export function createSteps(
+  config: Config,
+  plan: FundingPlan,
+  owner: Address,
+  leader: Address,
+  rules: Rules,
+  deposit: bigint,
+  eligibility: Hex,
+): TxStep[] {
   if (plan.kind === "permit") {
     let signed: { deadline: bigint; v: number; r: Hash; s: Hash } | null = null;
     return [
@@ -82,7 +91,7 @@ export function createSteps(config: Config, plan: FundingPlan, owner: Address, l
             address: alonq.vaultFactory,
             abi: factoryAbi,
             functionName: "createVaultWithPermit",
-            args: [leader, rules, deposit, p.deadline, p.v, p.r, p.s],
+            args: [leader, rules, deposit, eligibility, { deadline: p.deadline, v: p.v, r: p.r, s: p.s }],
           });
         },
       },
@@ -90,7 +99,7 @@ export function createSteps(config: Config, plan: FundingPlan, owner: Address, l
   }
   const create: TxStep = {
     label: "Create vault",
-    send: () => writeContract(config, { chainId, address: alonq.vaultFactory, abi: factoryAbi, functionName: "createVault", args: [leader, rules, deposit] }),
+    send: () => writeContract(config, { chainId, address: alonq.vaultFactory, abi: factoryAbi, functionName: "createVault", args: [leader, rules, deposit, eligibility] }),
   };
   return plan.kind === "approve" ? [approve(config, alonq.vaultFactory, deposit), create] : [create];
 }

@@ -5,12 +5,26 @@ const rulesTuple = {
   name: "rules",
   components: [
     { name: "copyBps", type: "uint16" },
-    { name: "maxPerTrade", type: "uint128" },
-    { name: "bandBps", type: "uint16" },
-    { name: "maxTokenBps", type: "uint16" },
-    { name: "stopFloor", type: "uint128" },
-    { name: "closedMode", type: "uint8" },
-    { name: "closedBandBps", type: "uint16" },
+    { name: "maxPerStockBps", type: "uint16" },
+    { name: "weekdayGuardBps", type: "uint16" },
+    { name: "offHoursGuardBps", type: "uint16" },
+    { name: "followSells", type: "bool" },
+    { name: "maxPerTradeUsd", type: "uint128" },
+    { name: "stopLossFloorUsd", type: "uint128" },
+    { name: "minTradeUsd", type: "uint128" },
+  ],
+} as const;
+
+/** EligibilityRegistry.Attestation, signed with EIP-712 and passed to the factory. */
+export const attestationTuple = {
+  type: "tuple",
+  name: "a",
+  components: [
+    { name: "wallet", type: "address" },
+    { name: "country", type: "bytes2" },
+    { name: "notUSPerson", type: "bool" },
+    { name: "termsVersion", type: "uint32" },
+    { name: "issuedAt", type: "uint64" },
   ],
 } as const;
 
@@ -28,6 +42,11 @@ const errors = [
   { type: "error", name: "NotFollowing", inputs: [] },
   { type: "error", name: "OnlyFactory", inputs: [] },
   { type: "error", name: "OnlyVault", inputs: [] },
+  { type: "error", name: "NotAVault", inputs: [] },
+  { type: "error", name: "NotEligible", inputs: [] },
+  { type: "error", name: "BadSignature", inputs: [] },
+  { type: "error", name: "WrongTerms", inputs: [] },
+  { type: "error", name: "Expired", inputs: [] },
   {
     type: "error",
     name: "ERC20InsufficientBalance",
@@ -44,11 +63,12 @@ const errors = [
 export const factoryAbi = [
   ...errors,
   { type: "function", name: "IMPLEMENTATION", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
+  { type: "function", name: "ELIGIBILITY", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
   {
     type: "function",
     name: "createVault",
     stateMutability: "nonpayable",
-    inputs: [{ name: "leader", type: "address" }, rulesTuple, { name: "deposit", type: "uint256" }],
+    inputs: [{ name: "leader", type: "address" }, rulesTuple, { name: "deposit", type: "uint256" }, { name: "eligibility", type: "bytes" }],
     outputs: [{ name: "vault", type: "address" }],
   },
   {
@@ -59,10 +79,17 @@ export const factoryAbi = [
       { name: "leader", type: "address" },
       rulesTuple,
       { name: "deposit", type: "uint256" },
-      { name: "deadline", type: "uint256" },
-      { name: "v", type: "uint8" },
-      { name: "r", type: "bytes32" },
-      { name: "s", type: "bytes32" },
+      { name: "eligibility", type: "bytes" },
+      {
+        name: "p",
+        type: "tuple",
+        components: [
+          { name: "deadline", type: "uint256" },
+          { name: "v", type: "uint8" },
+          { name: "r", type: "bytes32" },
+          { name: "s", type: "bytes32" },
+        ],
+      },
     ],
     outputs: [{ name: "vault", type: "address" }],
   },
@@ -139,7 +166,6 @@ export const usdgAbi = [
 export const vaultAbi = [
   ...errors,
   { type: "function", name: "owner", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
-  { type: "function", name: "MIN_TRADE", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] },
   { type: "function", name: "deposit", stateMutability: "nonpayable", inputs: [{ name: "amount", type: "uint256" }], outputs: [] },
   { type: "function", name: "setRules", stateMutability: "nonpayable", inputs: [rulesTuple], outputs: [] },
   { type: "function", name: "leader", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
@@ -164,9 +190,11 @@ export const tokenRegistryAbi = [
         type: "tuple",
         components: [
           { name: "price", type: "uint256" },
-          { name: "fresh", type: "bool" },
-          { name: "active", type: "bool" },
+          { name: "updatedAt", type: "uint256" },
+          { name: "liveStaleness", type: "uint32" },
           { name: "decimals", type: "uint8" },
+          { name: "active", type: "bool" },
+          { name: "oraclePaused", type: "bool" },
         ],
       },
     ],
@@ -174,10 +202,22 @@ export const tokenRegistryAbi = [
 ] as const;
 
 export const erc20Abi = [
+  /** ERC-8056 (Robinhood Stock Tokens): the share amount for display. Raw balances never change on a split. */
+  { type: "function", name: "balanceOfUI", stateMutability: "view", inputs: [{ name: "a", type: "address" }], outputs: [{ type: "uint256" }] },
   { type: "function", name: "balanceOf", stateMutability: "view", inputs: [{ name: "a", type: "address" }], outputs: [{ type: "uint256" }] },
   { type: "function", name: "symbol", stateMutability: "view", inputs: [], outputs: [{ type: "string" }] },
 ] as const;
 
 export const executorAbi = [
   { type: "function", name: "leaderOf", stateMutability: "view", inputs: [{ name: "vault", type: "address" }], outputs: [{ type: "address" }] },
+] as const;
+
+export const eligibilityAbi = [
+  { type: "function", name: "termsVersion", stateMutability: "view", inputs: [], outputs: [{ type: "uint32" }] },
+  { type: "function", name: "isEligible", stateMutability: "view", inputs: [{ name: "wallet", type: "address" }], outputs: [{ type: "bool" }] },
+] as const;
+
+export const configAbi = [
+  { type: "function", name: "fee", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }, { type: "address" }] },
+  { type: "function", name: "maxHeldAge", stateMutability: "view", inputs: [], outputs: [{ type: "uint32" }] },
 ] as const;

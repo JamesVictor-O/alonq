@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Address, PriceBook, Trade } from "./types";
 import {
-  COPY_PRICE_LIMIT,
   DAY,
   HOUR,
   Ledger,
@@ -33,6 +32,9 @@ import {
 
 const T0 = 1_700_000_000;
 const ASOF = T0 + 100 * DAY;
+/** T0 is a Tuesday; the following Friday and Saturday, New York daytime. */
+const FRIDAY = Date.UTC(2023, 10, 17, 18) / 1000;
+const SATURDAY = Date.UTC(2023, 10, 18, 16) / 1000;
 let n = 0;
 
 function trade(p: Partial<Trade> & Pick<Trade, "time" | "side" | "qty" | "price">): Trade {
@@ -220,23 +222,42 @@ describe("copy replay", () => {
     expect(copies[0].usd).toBeCloseTo(1000);
     expect(copies[1].qty).toBeCloseTo((1000 / 100.5) / 2);
   });
-  it("skips trades beyond the price limit, and a later sell of that position", () => {
+  it("skips a buy whose fill is beyond the weekday guard, and a later sell of that position", () => {
     const trades = [
-      trade({ time: T0, side: "buy", qty: 10, price: 100, nextBlockPrice: 100 * (1 + COPY_PRICE_LIMIT * 2) }),
+      trade({ time: T0, side: "buy", qty: 10, price: 100, nextBlockPrice: 102 }),
       trade({ time: T0 + DAY, side: "sell", qty: 10, price: 120, nextBlockPrice: 120 }),
     ];
     const r = copyTrades(trades);
     expect(r.skipped).toBe(1);
     expect(r.trades).toHaveLength(0);
   });
-  it("compares pool price with pool price, so a 1% pool fee isn't a price move", () => {
-    // Leader paid 101 in a 1%-fee pool whose mid is 100; next block the mid is 100.3: within the limit.
+  it("a pool 0.8% off passes the 1% weekday guard (as in the Foundry test)", () => {
+    expect(copyTrades([trade({ time: T0, side: "buy", qty: 1, price: 100, nextBlockPrice: 100.8 })]).skipped).toBe(0);
+  });
+  it("checks the fill like minOut does, so a 1% pool fee counts toward the guard", () => {
+    // Leader paid 101 in a 1%-fee pool whose mid is 100; next block the mid is 100.3: the copy fills at ~101.3.
     const t = [trade({ time: T0, side: "buy", qty: 1, price: 101, midPrice: 100, nextBlockPrice: 100.3 })];
-    const r = copyTrades(t);
-    expect(r.skipped).toBe(0);
-    expect(r.trades[0].price).toBeCloseTo(100.3 * 1.01);
-    // Without a mid price, the execution price stands in (and 101 → 100.3 is still within 1%).
-    expect(copyTrades([{ ...t[0], midPrice: undefined, nextBlockPrice: 99.5 }]).skipped).toBe(1);
+    expect(copyTrades(t).skipped).toBe(1);
+    expect(copyTrades([{ ...t[0], price: 100.2 }]).skipped).toBe(0);
+  });
+  it("on a weekend, compares to Friday's close with the 2% guard, and rejects a 4.5x spike", () => {
+    const b = book({ NVDA: [[FRIDAY, 100]] });
+    const ok = trade({ time: SATURDAY, side: "buy", qty: 1, price: 101.5, midPrice: 101.5, nextBlockPrice: 101.5 });
+    expect(copyTrades([ok], b).skipped).toBe(0); // 1.5% from Friday's close: within 2%
+    const spike = trade({ time: SATURDAY, side: "buy", qty: 1, price: 450, midPrice: 450, nextBlockPrice: 450 });
+    expect(copyTrades([spike], b).skipped).toBe(1);
+  });
+  it("skips buys too small for a $5 copy at 10%", () => {
+    expect(copyTrades([trade({ time: T0, side: "buy", qty: 0.4, price: 100, nextBlockPrice: 100 })]).skipped).toBe(1); // $40
+    expect(copyTrades([trade({ time: T0, side: "buy", qty: 0.5, price: 100, nextBlockPrice: 100 })]).skipped).toBe(0); // $50
+  });
+  it("sells the whole position rather than leave dust under $5", () => {
+    const trades = [
+      trade({ time: T0, side: "buy", qty: 1, price: 100, nextBlockPrice: 100 }), // a $10 copy at 10%
+      trade({ time: T0 + DAY, side: "sell", qty: 0.6, price: 100, nextBlockPrice: 100 }), // would leave $4
+    ];
+    const r = copyTrades(trades);
+    expect(r.trades[1].qty).toBeCloseTo(r.trades[0].qty);
   });
   it("trails the leader slightly when the next block moves against the copy", () => {
     const b = book({ NVDA: [[T0, 100], [T0 + DAY, 120]] });

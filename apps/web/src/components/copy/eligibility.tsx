@@ -1,79 +1,163 @@
 "use client";
 
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { Address } from "viem";
-import { ATTESTATION_KEY, restrictedCountries } from "@/config/eligibility";
-import { Note, primaryBtn } from "./ui";
+import { useConfig, useReadContract } from "wagmi";
+import { signTypedData } from "wagmi/actions";
+import { encodeAbiParameters, stringToHex, type Address, type Hex } from "viem";
+import { alonq } from "@/config/contracts";
+import { attestationTuple, eligibilityAbi } from "@/config/abis";
+import { COUNTRY_CODES, TERMS_URL, restrictedCountries } from "@/config/eligibility";
+import { isRejection } from "@/lib/copy/tx-errors";
+import { chainId } from "@/components/app/use-vaults";
+import { FieldError, Note, primaryBtn } from "./ui";
 
-const keyFor = (a: Address) => `${ATTESTATION_KEY}:${a.toLowerCase()}`;
+/**
+ * Eligibility is a signed attestation (EIP-712, no gas) that the factory checks onchain when the vault is
+ * created: EligibilityRegistry stores it. ALONQ doesn't verify identity; the wallet's owner declares it.
+ */
+
+// Signed but not yet submitted (it goes in with createVault), per wallet, for this session.
+const signed = new Map<string, Hex>();
 const listeners = new Set<() => void>();
 const subscribe = (cb: () => void) => {
   listeners.add(cb);
-  window.addEventListener("storage", cb);
-  return () => {
-    listeners.delete(cb);
-    window.removeEventListener("storage", cb);
-  };
+  return () => listeners.delete(cb);
 };
 
-function read(a: Address | undefined): boolean {
-  if (!a) return false;
-  try {
-    return localStorage.getItem(keyFor(a)) === "1" || session.has(a.toLowerCase());
-  } catch {
-    return session.has(a.toLowerCase()); // storage blocked: the attestation lasts this session
-  }
-}
-const session = new Set<string>();
-
-/** Whether this wallet has confirmed eligibility (once per wallet), and a way to record it. */
+/** Whether this wallet may create a vault, and the signed attestation to send if it isn't onchain yet. */
 export function useEligibility(address: Address | undefined) {
-  const passed = useSyncExternalStore(subscribe, () => read(address), () => false);
-  const confirm = () => {
-    if (!address) return;
-    session.add(address.toLowerCase());
-    try {
-      localStorage.setItem(keyFor(address), "1");
-    } catch {
-      /* private mode */
-    }
-    listeners.forEach((l) => l());
+  const onchain = useReadContract({
+    chainId,
+    address: alonq.eligibility,
+    abi: eligibilityAbi,
+    functionName: "isEligible",
+    args: address ? [address] : undefined,
+    query: { enabled: !!address },
+  });
+  const proof = useSyncExternalStore(subscribe, () => (address ? (signed.get(address.toLowerCase()) ?? null) : null), () => null);
+  return {
+    loading: onchain.isLoading,
+    passed: onchain.data === true || proof !== null,
+    /** The bytes createVault takes: empty when already attested onchain. */
+    proof: onchain.data === true ? ("0x" as Hex) : (proof ?? ("0x" as Hex)),
+    save: (p: Hex) => {
+      if (!address) return;
+      signed.set(address.toLowerCase(), p);
+      listeners.forEach((l) => l());
+    },
+    refresh: () => onchain.refetch(),
   };
-  return { passed, confirm };
 }
 
-/** The region and risk confirmation. Shown only until this wallet has passed it. */
-export function EligibilityStep({ onConfirm }: { onConfirm: () => void }) {
+/** Country, "not a U.S. person", terms, then a signature. Shown only until this wallet has passed it. */
+export function EligibilityStep({ address, onSigned }: { address: Address; onSigned: (proof: Hex) => void }) {
+  const config = useConfig();
   const geo = useQuery({
     queryKey: ["geo"],
     queryFn: async () => (await fetch("/api/geo")).json() as Promise<{ country: string | null; restricted: boolean }>,
     staleTime: Infinity,
   });
-  const [region, setRegion] = useState(false);
-  const [risk, setRisk] = useState(false);
+  const terms = useReadContract({ chainId, address: alonq.eligibility, abi: eligibilityAbi, functionName: "termsVersion" });
+  const [country, setCountry] = useState("");
+  const [notUS, setNotUS] = useState(false);
+  const [agreed, setAgreed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const names = useMemo(() => {
+    const dn = new Intl.DisplayNames(["en"], { type: "region" });
+    return COUNTRY_CODES.map((c) => ({ code: c, name: dn.of(c) ?? c })).sort((a, b) => a.name.localeCompare(b.name));
+  }, []);
+  const blocked = country !== "" && country in restrictedCountries;
 
   if (geo.data?.restricted) {
     return (
       <Note tone="error">
-        ALONQ isn&apos;t available in {restrictedCountries[geo.data.country!]}. Robinhood Stock Tokens can&apos;t be offered
-        there, so we can&apos;t open a vault for you.
+        ALONQ isn&apos;t available in {restrictedCountries[geo.data.country!]}. Robinhood Stock Tokens can&apos;t be offered there,
+        so we can&apos;t open a vault for you.
       </Note>
     );
   }
+
+  async function sign() {
+    if (!country || blocked || !notUS || !agreed || terms.data === undefined) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const message = {
+        wallet: address,
+        country: stringToHex(country, { size: 2 }),
+        notUSPerson: true,
+        termsVersion: terms.data,
+        issuedAt: BigInt(Math.floor(Date.now() / 1000)),
+      };
+      const signature = await signTypedData(config, {
+        domain: { name: "ALONQ Eligibility", version: "1", chainId, verifyingContract: alonq.eligibility },
+        types: {
+          Attestation: [
+            { name: "wallet", type: "address" },
+            { name: "country", type: "bytes2" },
+            { name: "notUSPerson", type: "bool" },
+            { name: "termsVersion", type: "uint32" },
+            { name: "issuedAt", type: "uint64" },
+          ],
+        },
+        primaryType: "Attestation",
+        message,
+      });
+      onSigned(encodeAbiParameters([attestationTuple, { type: "bytes" }], [message, signature]));
+    } catch (e) {
+      setError(isRejection(e) ? "You cancelled in your wallet. Nothing was signed." : "Your wallet couldn't sign that. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="flex flex-col gap-5">
-      <p className="m-0 text-[15px] leading-relaxed text-body">Two things before your first vault. You confirm them once for this wallet.</p>
-      <Check checked={region} onChange={setRegion}>
-        I&apos;m not a US person, and I don&apos;t live in or act for anyone in a country or region where Stock Tokens are
-        restricted ({Object.values(restrictedCountries).join(", ")}, Crimea, Donetsk or Luhansk).
+      <p className="m-0 text-[15px] leading-relaxed text-body">
+        ALONQ doesn&apos;t verify identity. You confirm eligibility yourself, once per wallet, by signing it (no gas). The
+        signature is checked onchain when your vault is created.
+      </p>
+      <div>
+        <label htmlFor="elig-country" className="mb-2 block text-[14px] font-medium">
+          Country you live in
+        </label>
+        <select
+          id="elig-country"
+          value={country}
+          onChange={(e) => setCountry(e.target.value)}
+          aria-invalid={blocked || undefined}
+          aria-describedby={blocked ? "elig-country-err" : undefined}
+          className="h-12 w-full rounded-2xl border-2 border-forest bg-card px-3 text-[15px]"
+        >
+          <option value="">Choose a country</option>
+          {names.map((c) => (
+            <option key={c.code} value={c.code}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        <FieldError id="elig-country-err">
+          {blocked ? `ALONQ isn't available in ${restrictedCountries[country]}: Robinhood Stock Tokens can't be offered there.` : undefined}
+        </FieldError>
+      </div>
+      <Check checked={notUS} onChange={setNotUS}>
+        I&apos;m not a U.S. person, and I don&apos;t act for anyone in a restricted country or region (including Crimea, Donetsk and
+        Luhansk).
       </Check>
-      <Check checked={risk} onChange={setRisk}>
-        I understand copying can lose money, a copy can be skipped or land at a different price than the trader&apos;s,
-        and past returns don&apos;t predict future ones. Stock Tokens track a stock&apos;s price but aren&apos;t shares.
+      <Check checked={agreed} onChange={setAgreed}>
+        I&apos;ve read the{" "}
+        <a href={TERMS_URL} target="_blank" rel="noreferrer" className="font-semibold underline underline-offset-4">
+          terms
+        </a>{" "}
+        and understand copying can lose money, a copy can be skipped or fill at a different price than the leader&apos;s, and
+        Stock Tokens track a stock&apos;s price but aren&apos;t shares.
       </Check>
-      <button type="button" disabled={!region || !risk} onClick={onConfirm} className={primaryBtn}>
-        Confirm and continue
+      {error && <Note tone="error">{error}</Note>}
+      <button type="button" disabled={!country || blocked || !notUS || !agreed || busy || terms.data === undefined} onClick={sign} className={primaryBtn}>
+        {busy ? "Sign in your wallet…" : "Sign and continue"}
       </button>
     </div>
   );

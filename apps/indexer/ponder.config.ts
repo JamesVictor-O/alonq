@@ -1,8 +1,8 @@
 import { createConfig, factory } from "ponder";
 import { getAbiItem } from "viem";
 import { PoolManagerAbi } from "./abis/PoolManager";
-import { ExecutorAbi, VaultAbi, VaultFactoryAbi } from "./abis/Alonq";
-import { BASE_SEPOLIA_ID, vaults } from "./lib/vaults";
+import { ExecutorAbi, ReactiveAbi, VaultAbi, VaultFactoryAbi } from "./abis/Alonq";
+import { BASE_SEPOLIA_ID, REACTIVE_CHAIN_ID, vaults } from "./lib/vaults";
 import { CHAIN_ID, POOL_MANAGER, POOL_MANAGER_START_BLOCK, RPC_URL } from "./lib/chain";
 import { markets, stockPoolIds, tokenAddresses } from "./lib/markets";
 
@@ -34,6 +34,12 @@ export default createConfig({
       maxRequestsPerSecond: Number(process.env.VAULTS_RPC_MAX_RPS ?? 15),
       ethGetLogsBlockRange: vaults.getLogsRange,
     },
+    // Reactive Network (Lasna in dev): AlonqReactive's TransferIgnored, for "received by transfer, not copied".
+    reactive: {
+      id: vaults.chain === "baseSepolia" ? REACTIVE_CHAIN_ID : 1597,
+      rpc: vaults.reactiveRpc,
+      maxRequestsPerSecond: Number(process.env.REACTIVE_RPC_MAX_RPS ?? 10),
+    },
   },
   contracts: {
     // Swaps in the tracked Stock Token pools (lib/markets.json, from `pnpm sync-markets`).
@@ -64,5 +70,6 @@ export default createConfig({
       startBlock: vaults.startBlock,
     },
     Executor: { chain: vaults.chain, abi: ExecutorAbi, address: vaults.executor, startBlock: vaults.startBlock },
+    Reactive: { chain: "reactive", abi: ReactiveAbi, address: vaults.reactive, startBlock: vaults.reactiveStartBlock },
   },
 });

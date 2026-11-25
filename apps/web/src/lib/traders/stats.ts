@@ -11,6 +11,7 @@
  *   window. Wallets don't tell us their cash, so this is the money the strategy demonstrably needed.
  * - Equity for drawdown = capital + PnL since the window started, sampled along the window.
  */
+import { buyPasses, guardMode, lastOpenBefore, sellPasses, weekendClosed } from "../copy/engine";
 import type {
   ClosedPosition,
   CurvePoint,
@@ -32,8 +33,6 @@ export const WEEK = 7 * DAY;
 
 /** Below this many closed positions, a win rate says more about luck than skill. */
 export const MIN_CLOSED_FOR_WIN_RATE = 10;
-/** The copier's default price limit, as in a new vault's rules. */
-export const COPY_PRICE_LIMIT = 0.01;
 /** Bot threshold: trades in one UTC day. */
 export const MAX_TRADES_PER_DAY = 150;
 /** Wash trading: round trips with the same counterparty within a day, at least this many times. */
@@ -295,74 +294,87 @@ export function styleFor(medianHoldSec: number | null): Style | null {
 
 // ------------------------------------------------------------------------------------- copy replay
 
+/** The rules the replay assumes: the Balanced preset (lib/copy/rules.ts), as a new vault starts. */
+export const SIM_RULES = { weekdayGuardBps: 100, offHoursGuardBps: 200, copyShare: 0.1, minTradeUsd: 5 } as const;
+
 /**
- * What a follower's vault would have done, trade by trade. Assumptions (also in the "How we calculate this"
- * popover):
- * - The copy lands about 1.1 s later: one Robinhood Chain block, so it sees the pool at `nextBlockPrice`.
- * - Price limit: when the next-block price is more than `limit` (default 1%) away from the pool price right after
- *   the leader's trade (`midPrice`), the copy is skipped. Pool price is compared with pool price, so the pool
- *   fee isn't mistaken for a price move. The real vault checks against the Chainlink reference price; the
- *   leader's pool price is the closest stand-in we have historically.
- * - The copy pays the same fee and slippage ratio the leader paid: it executes at
- *   nextBlockPrice × (leader's execution price / midPrice).
- * - Sizing is proportional: a buy copies the same USD amount (scale is irrelevant for %, which uses the
- *   leader's capital); a sell sells the same fraction of the follower's holding as the leader sold of theirs.
- *   Skipped buys mean the follower may hold less, and sells of nothing are dropped.
- * - No per-trade caps, exposure limits, fees or gas: those depend on each follower's rules.
+ * What a follower's vault would have done, trade by trade, with the vault's own rules (lib/copy/engine.ts):
+ * - The copy lands about one block later, so it sees the pool at `nextBlockPrice` and pays the same fee and
+ *   slippage ratio the leader paid: it executes at nextBlockPrice × (leader's execution price / midPrice).
+ * - Price guard, as the vault checks it inside the swap: while the 24/5 session is open (LIVE) the fill must
+ *   be within 1% of the real price, stood in for historically by the pool price right after the leader's trade
+ *   (`midPrice`); from Friday 20:00 to Sunday 20:00 New York (HELD) within 2% of Friday's close, from the
+ *   price book.
+ * - TOO_SMALL: a follower copying 10% skips anything under $5, so leader buys under $50 aren't copied; a sale
+ *   that would leave less than $5 sells the whole position instead, and one under $5 is skipped.
+ * - Sizing is otherwise proportional (a buy copies the same USD amount; a sell the same fraction of the
+ *   follower's holding), so % figures use the leader's capital. No per-trade caps, exposure limits or fees.
  */
-export function copyTrades(trades: readonly Trade[], limit = COPY_PRICE_LIMIT) {
+export function copyTrades(trades: readonly Trade[], book?: PriceBook) {
   const leader = new Map<string, number>();
   const follower = new Map<string, number>();
   const out: Trade[] = [];
-  let skipped = 0;
+  const skippedAt: number[] = [];
+  const share = SIM_RULES.copyShare;
+  const min = SIM_RULES.minTradeUsd;
   for (const t of sortTrades(trades)) {
     const before = leader.get(t.ticker) ?? 0;
     leader.set(t.ticker, t.side === "buy" ? before + t.qty : Math.max(0, before - t.qty));
     const mid = t.midPrice ?? t.price;
-    if (!(Math.abs(t.nextBlockPrice - mid) / mid <= limit)) {
-      skipped++;
+    const fill = t.nextBlockPrice * (t.price / mid);
+    // The pool right after the leader's trade stands in for a live feed (age 0); on the weekend it's held.
+    const closed = weekendClosed(t.time);
+    const mode = guardMode(closed ? t.time - lastOpenBefore(t.time) : 0, undefined, undefined, closed);
+    if (mode === null) {
+      skippedAt.push(t.time); // STALE_PRICE
       continue;
     }
-    const price = t.nextBlockPrice * (t.price / mid);
+    const reference = mode === "held" && book ? (priceAt(book, t.ticker, lastOpenBefore(t.time)) ?? mid) : mid;
+    const guard = mode === "live" ? SIM_RULES.weekdayGuardBps : SIM_RULES.offHoursGuardBps;
     if (t.side === "buy") {
-      const qty = t.usd / price;
+      if (t.usd * share < min || !buyPasses(fill, reference, guard)) {
+        skippedAt.push(t.time); // TOO_SMALL or PRICE_GUARD
+        continue;
+      }
+      const qty = t.usd / fill;
       follower.set(t.ticker, (follower.get(t.ticker) ?? 0) + qty);
-      out.push({ ...t, qty, price, usd: t.usd });
+      out.push({ ...t, qty, price: fill, usd: t.usd });
     } else {
       if (before <= EPS) continue;
-      const fraction = Math.min(1, t.qty / before);
       const held = follower.get(t.ticker) ?? 0;
-      const qty = held * fraction;
-      if (qty <= EPS) continue;
+      if (held <= EPS) continue; // NOT_HELD
+      let qty = held * Math.min(1, t.qty / before);
+      if ((held - qty) * fill * share < min) qty = held; // no dust
+      else if (qty * fill * share < min) {
+        skippedAt.push(t.time); // TOO_SMALL
+        continue;
+      }
+      if (!sellPasses(fill, reference, guard)) {
+        skippedAt.push(t.time); // PRICE_GUARD
+        continue;
+      }
       follower.set(t.ticker, held - qty);
-      out.push({ ...t, qty, price, usd: qty * price });
+      out.push({ ...t, qty, price: fill, usd: qty * fill });
     }
   }
-  return { trades: out, skipped };
+  return { trades: out, skipped: skippedAt.length, skippedAt };
 }
 
 /** The copier's PnL over the window, as a share of the leader's capital (proportional sizing). */
-export function copiedPnl(trades: readonly Trade[], book: PriceBook, from: number, to: number, limit = COPY_PRICE_LIMIT) {
-  const { trades: copies, skipped } = copyTrades(trades, limit);
+export function copiedPnl(trades: readonly Trade[], book: PriceBook, from: number, to: number) {
+  const { trades: copies, skippedAt } = copyTrades(trades, book);
   const leaderCapital = pnl(trades, book, from, to).capital;
   const { pnlAt } = walk(copies, book, from, to, [from, to]);
   const usd = pnlAt[1] - pnlAt[0];
-  const skippedInWindow = skipped === 0 ? 0 : countSkippedInWindow(trades, from, to, limit);
-  return { usd, pct: leaderCapital > EPS ? usd / leaderCapital : 0, skipped: skippedInWindow };
-}
-
-function countSkippedInWindow(trades: readonly Trade[], from: number, to: number, limit: number) {
-  return inWindow(trades, from, to).filter((t) => {
-    const mid = t.midPrice ?? t.price;
-    return !(Math.abs(t.nextBlockPrice - mid) / mid <= limit);
-  }).length;
+  const skipped = skippedAt.filter((t) => t >= from && t <= to).length;
+  return { usd, pct: leaderCapital > EPS ? usd / leaderCapital : 0, skipped };
 }
 
 /** Leader and copier PnL since the window start, sampled for the chart. */
 export function curve(trades: readonly Trade[], book: PriceBook, from: number, to: number, n = SAMPLES): CurvePoint[] {
   const times = linspace(from, to, n);
   const leader = walk(trades, book, from, to, times).pnlAt;
-  const copier = walk(copyTrades(trades).trades, book, from, to, times).pnlAt;
+  const copier = walk(copyTrades(trades, book).trades, book, from, to, times).pnlAt;
   return times.map((t, k) => ({ t, leader: leader[k] - leader[0], copier: copier[k] - copier[0] }));
 }
 

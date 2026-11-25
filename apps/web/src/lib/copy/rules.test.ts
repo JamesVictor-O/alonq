@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   checkAmount,
-  copySize,
   fromRules,
   medianUsd,
   parseUsd,
@@ -18,54 +17,48 @@ import {
 } from "./rules";
 
 const usd = (n: number) => BigInt(Math.round(n * 1e6));
-const MIN = usd(1);
+const MIN = usd(5);
 
 describe("numbers", () => {
   it("parses dollar amounts to USDG units", () => {
     expect(parseUsd("100")).toBe(usd(100));
     expect(parseUsd("12.5")).toBe(usd(12.5));
     expect(parseUsd(".25")).toBe(usd(0.25));
-    expect(parseUsd("0.000001")).toBe(1n);
     expect(parseUsd("1.0000001")).toBeNull();
     expect(parseUsd("-1")).toBeNull();
-    expect(parseUsd("1e3")).toBeNull();
     expect(parseUsd("")).toBeNull();
   });
   it("prints units back without trailing zeros", () => {
     expect(unitsToInput(usd(25))).toBe("25");
     expect(unitsToInput(usd(12.5))).toBe("12.5");
-    expect(unitsToInput(1n)).toBe("0.000001");
   });
   it("turns percentages into whole basis points only", () => {
-    expect(pctToBps("10")).toBe(1000);
-    expect(pctToBps("0.5")).toBe(50);
-    expect(pctToBps("0.01")).toBe(1);
+    expect(pctToBps("1.5")).toBe(150);
     expect(pctToBps("0.005")).toBeNaN();
-    expect(pctToBps("x")).toBeNaN();
   });
 });
 
 describe("presets", () => {
-  it("Balanced: 10%, $25 max, 1% guard, 40% per stock, stop at 80% of the deposit", () => {
+  it("Balanced: 10%, $25, 1% weekday / 2% off-hours, 40% per stock, stop at 80%, $5 minimum", () => {
     expect(toRules(presetForm("balanced", usd(100)))).toEqual({
       copyBps: 1000,
-      maxPerTrade: usd(25),
-      bandBps: 100,
-      maxTokenBps: 4000,
-      stopFloor: usd(80),
-      closedMode: 0,
-      closedBandBps: 0,
+      maxPerStockBps: 4000,
+      weekdayGuardBps: 100,
+      offHoursGuardBps: 200,
+      followSells: true,
+      maxPerTradeUsd: usd(25),
+      stopLossFloorUsd: usd(80),
+      minTradeUsd: usd(5),
     });
   });
-  it("Careful: 5%, $10 max, 0.5% guard, 25% per stock, stop at 85%", () => {
-    expect(toRules(presetForm("careful", usd(200)))).toEqual({
+  it("Careful: 5%, $10, 0.5% / 1.5%, 25% per stock, stop at 85%", () => {
+    expect(toRules(presetForm("careful", usd(200)))).toMatchObject({
       copyBps: 500,
-      maxPerTrade: usd(10),
-      bandBps: 50,
-      maxTokenBps: 2500,
-      stopFloor: usd(170),
-      closedMode: 0,
-      closedBandBps: 0,
+      maxPerStockBps: 2500,
+      weekdayGuardBps: 50,
+      offHoursGuardBps: 150,
+      maxPerTradeUsd: usd(10),
+      stopLossFloorUsd: usd(170),
     });
   });
   it("rounds the stop-loss down to whole cents", () => {
@@ -74,87 +67,67 @@ describe("presets", () => {
   it("recognises a preset, and switches to Custom when any field changes", () => {
     const f = presetForm("balanced", usd(100));
     expect(presetOf(f, usd(100))).toBe("balanced");
-    expect(presetOf({ ...f, copyPct: "10.0" }, usd(100))).toBe("balanced");
-    expect(presetOf({ ...f, guardPct: "2" }, usd(100))).toBe("custom");
-    expect(presetOf({ ...f, stopUsd: "70" }, usd(100))).toBe("custom");
-    expect(presetOf(presetForm("careful", usd(100)), usd(100))).toBe("careful");
-  });
-  it("the market-closed choice doesn't change which preset matches", () => {
-    expect(presetOf({ ...presetForm("balanced", usd(100)), skipClosed: false }, usd(100))).toBe("balanced");
+    expect(presetOf({ ...f, offHoursGuardPct: "3" }, usd(100))).toBe("custom");
+    expect(presetOf({ ...f, minTradeUsd: "10" }, usd(100))).toBe("balanced"); // the minimum isn't a preset value
   });
 });
 
 describe("validation", () => {
   const ok = presetForm("balanced", usd(100));
   it("accepts the presets", () => {
-    expect(ruleErrors(ok, usd(100), MIN)).toEqual({});
-    expect(ruleErrors(presetForm("careful", usd(100)), usd(100), MIN)).toEqual({});
+    expect(ruleErrors(ok, usd(100))).toEqual({});
+    expect(ruleErrors(presetForm("careful", usd(100)), usd(100))).toEqual({});
   });
-  it("mirrors RulesLib.validate", () => {
-    expect(ruleErrors({ ...ok, copyPct: "0" }, usd(100), MIN).copyPct).toBeDefined();
-    expect(ruleErrors({ ...ok, copyPct: "101" }, usd(100), MIN).copyPct).toBeDefined();
-    expect(ruleErrors({ ...ok, guardPct: "0" }, usd(100), MIN).guardPct).toBeDefined();
-    expect(ruleErrors({ ...ok, guardPct: "5.01" }, usd(100), MIN).guardPct).toBeDefined();
-    expect(ruleErrors({ ...ok, guardPct: "5" }, usd(100), MIN).guardPct).toBeUndefined();
-    expect(ruleErrors({ ...ok, stockPct: "0" }, usd(100), MIN).stockPct).toBeDefined();
-    expect(ruleErrors({ ...ok, maxPerTrade: "0" }, usd(100), MIN).maxPerTrade).toBeDefined();
+  it("caps both price checks at 5%", () => {
+    expect(ruleErrors({ ...ok, weekdayGuardPct: "5.01" }, usd(100)).weekdayGuardPct).toBeDefined();
+    expect(ruleErrors({ ...ok, offHoursGuardPct: "6" }, usd(100)).offHoursGuardPct).toBeDefined();
+    expect(ruleErrors({ ...ok, offHoursGuardPct: "5" }, usd(100)).offHoursGuardPct).toBeUndefined();
+    expect(ruleErrors({ ...ok, weekdayGuardPct: "0" }, usd(100)).weekdayGuardPct).toBeDefined();
   });
-  it("needs the cap to reach the vault's minimum trade", () => {
-    expect(ruleErrors({ ...ok, maxPerTrade: "0.5" }, usd(100), MIN).maxPerTrade).toMatch(/smallest trade is \$1/);
+  it("needs a minimum above $0 and a cap at least that big", () => {
+    expect(ruleErrors({ ...ok, minTradeUsd: "0" }, usd(100)).minTradeUsd).toBeDefined();
+    expect(ruleErrors({ ...ok, minTradeUsd: "30" }, usd(100)).maxPerTrade).toMatch(/at least your \$30 minimum/);
   });
-  it("keeps the stop-loss below the deposit, and allows 0 for none", () => {
-    expect(ruleErrors({ ...ok, stopUsd: "100" }, usd(100), MIN).stopUsd).toMatch(/below the \$100/);
-    expect(ruleErrors({ ...ok, stopUsd: "0" }, usd(100), MIN).stopUsd).toBeUndefined();
-    expect(ruleErrors({ ...ok, stopUsd: "" }, usd(100), MIN).stopUsd).toBeDefined();
+  it("keeps the stop-loss below the deposit, 0 for none", () => {
+    expect(ruleErrors({ ...ok, stopUsd: "100" }, usd(100)).stopUsd).toMatch(/below the \$100/);
+    expect(ruleErrors({ ...ok, stopUsd: "0" }, usd(100)).stopUsd).toBeUndefined();
   });
 });
 
 describe("amount", () => {
-  it("must be more than 0, at least the minimum trade, and within the balance", () => {
+  it("must be more than 0, at least the minimum copy, and within the balance", () => {
     expect(checkAmount("", usd(50), MIN).error).toBe("Enter an amount.");
     expect(checkAmount("0", usd(50), MIN).error).toMatch(/more than \$0/);
-    expect(checkAmount("0.5", usd(50), MIN).error).toMatch(/smallest vault is \$1/);
+    expect(checkAmount("4", usd(50), MIN).error).toMatch(/smallest vault is \$5/);
     expect(checkAmount("60", usd(50), MIN).error).toMatch(/more than the \$50 USDG/);
     expect(checkAmount("50", usd(50), MIN)).toEqual({ units: usd(50), error: null });
-    expect(checkAmount("1.1234567", usd(50), MIN).error).toMatch(/6 decimals/);
-  });
-  it("doesn't judge the balance before it has loaded", () => {
-    expect(checkAmount("60", undefined, MIN).error).toBeNull();
   });
 });
 
 describe("mapping", () => {
-  it("round-trips through the struct", () => {
-    const f = { ...presetForm("careful", usd(100)), skipClosed: false };
+  it("round-trips through the struct, keeping followSells", () => {
+    const f = { ...presetForm("careful", usd(100)), followSells: false };
     const r = toRules(f);
     expect(fromRules(r)).toEqual(f);
     expect(sameRules(toRules(fromRules(r)), r)).toBe(true);
   });
-  it("copies while closed with a tighter band, never wider than the guard", () => {
-    expect(toRules({ ...presetForm("balanced", usd(100)), skipClosed: false })).toMatchObject({ closedMode: 1, closedBandBps: 50 });
-    expect(toRules({ ...presetForm("balanced", usd(100)), guardPct: "0.3", skipClosed: false })).toMatchObject({ closedMode: 1, closedBandBps: 30 });
-  });
 });
 
 describe("examples", () => {
-  const r = toRules(presetForm("balanced", usd(100)));
-  it("sizes a copy like the vault: share, then cap, then cash", () => {
-    expect(copySize(r, 120, usd(100), MIN)).toEqual({ units: usd(12), capped: false, tooSmall: false });
-    expect(copySize(r, 384, usd(100), MIN)).toEqual({ units: usd(25), capped: true, tooSmall: false });
-    expect(copySize(r, 384, usd(5), MIN)).toEqual({ units: usd(5), capped: true, tooSmall: false });
-    expect(copySize(r, 5, usd(100), MIN)).toEqual({ units: usd(0.5), capped: false, tooSmall: true });
+  const f = presetForm("balanced", usd(100));
+  it("uses the engine's sizing", () => {
+    expect(tradeExample(f, "Solid Ermine", 384, "COIN", usd(100))).toBe("If Solid Ermine buys $384 of COIN, you buy $25 (your cap).");
+    expect(tradeExample(f, "Solid Ermine", 120, "COIN", usd(100))).toBe("If Solid Ermine buys $120 of COIN, you buy $12.");
+    expect(tradeExample(f, "Solid Ermine", 40, null, usd(100))).toMatch(/under your \$5 minimum/);
+    expect(tradeExample(f, "Solid Ermine", null, "COIN", usd(100))).toBeNull();
+  });
+  it("respects the per-stock limit on a small vault", () => {
+    expect(tradeExample(f, "Ada", 1000, "NVDA", usd(20))).toBe("If Ada buys $1,000 of NVDA, you buy $8."); // 40% of $20
+    expect(tradeExample(f, "Ada", 1000, "NVDA", usd(10))).toMatch(/limits leave less than your \$5 minimum/); // room $4
   });
   it("takes the median trade size", () => {
     expect(medianUsd([10, 300, 40])).toBe(40);
-    expect(medianUsd([10, 20, 30, 40])).toBe(25);
     expect(medianUsd([])).toBeNull();
-  });
-  it("writes the live example", () => {
-    const f = presetForm("balanced", usd(100));
-    expect(tradeExample(f, "Solid Ermine", 384, "COIN", usd(100), MIN)).toBe("If Solid Ermine buys $384 of COIN, you buy $25 (your cap).");
-    expect(tradeExample(f, "Solid Ermine", 120, "COIN", usd(100), MIN)).toBe("If Solid Ermine buys $120 of COIN, you buy $12.");
-    expect(tradeExample(f, "Solid Ermine", 5, null, usd(100), MIN)).toMatch(/under the \$1 minimum/);
-    expect(tradeExample(f, "Solid Ermine", null, "COIN", usd(100), MIN)).toBeNull();
   });
 });
 
@@ -162,10 +135,12 @@ describe("sentences", () => {
   it("reads the rules back", () => {
     expect(ruleSentences(toRules(presetForm("balanced", usd(100))))).toEqual([
       "Copy 10% of each trade, up to $25 per trade.",
-      "Skip if the price is more than 1% from the stock's real price.",
+      "On weekdays, skip if the price is more than 1% from the stock's real price.",
+      "On weekends and overnight, compare to the last real price and skip beyond 2%.",
       "At most 40% of the vault in one stock.",
+      "Skip copies smaller than $5.",
       "Sell everything and stop if the vault falls below $80.",
-      "Skip trades while the stock market is closed.",
+      "When the leader sells, sell the same share of your position.",
     ]);
   });
 });

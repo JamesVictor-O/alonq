@@ -261,7 +261,7 @@ function ChartSection({ profile, address, period }: { profile: TraderProfile; ad
           <span aria-hidden="true" className="h-[3px] w-6 bg-forest" /> This trader {last && <span className={twMerge("tabular-nums", tone(last.leader))}>{signedUsd(last.leader)}</span>}
         </span>
         <span className="flex items-center gap-2">
-          <span aria-hidden="true" className="h-[3px] w-6 bg-plum" /> A copier, 1.1 s behind, 1% limit {last && <span className={twMerge("tabular-nums", tone(last.copier))}>{signedUsd(last.copier)}</span>}
+          <span aria-hidden="true" className="h-[3px] w-6 bg-plum" /> A copier, a block behind, 1% weekday / 2% weekend check {last && <span className={twMerge("tabular-nums", tone(last.copier))}>{signedUsd(last.copier)}</span>}
         </span>
         <span className="ml-auto">
           <HowWeCalculate id="how-chart" />

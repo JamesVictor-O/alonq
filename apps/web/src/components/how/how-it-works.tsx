@@ -363,10 +363,10 @@ function WhyReactive() {
 function Rules() {
   const rules: { icon: LucideIcon; title: string; example: string }[] = [
     { icon: Gauge, title: "Copy size", example: "Copy 10% of each trade, up to $25" },
-    { icon: ArrowDownUp, title: "Price band", example: "Skip if the pool is more than 1% off the real price" },
+    { icon: ArrowDownUp, title: "Price check", example: "Skip if the price is more than 1% from the real price (2% on weekends)" },
     { icon: PieChart, title: "Exposure cap", example: "Never put more than 40% in one stock" },
     { icon: TrendingDown, title: "Stop-loss", example: "Sell everything to USDG if the vault falls below $80" },
-    { icon: MoonStar, title: "Market closed", example: "Skip while the real stock market is closed" },
+    { icon: MoonStar, title: "Copying 24/7", example: "On weekends, compare to Friday's close with a wider check" },
     { icon: BadgeCheck, title: "Official tokens only", example: "Look-alike tickers are never bought" },
     { icon: LogOut, title: "Exit any time", example: "Withdraw everything, whenever you like" },
   ];
@@ -428,7 +428,7 @@ function CopyLog() {
     { ok: true, title: "Copied · Bought NVDA for $25.00", why: "1.2 seconds after Maya" },
     { ok: false, title: "Skipped · NVDA buy", why: "The pool was 1.6% above NVDA's real price. Your limit is 1%." },
     { ok: true, title: "Copied · Sold 50% of your TSLA", why: "Maya sold half of hers, so your vault did the same" },
-    { ok: false, title: "Skipped · AAPL buy", why: "The stock market is closed, so there's no fresh price to check against" },
+    { ok: false, title: "Skipped · AAPL buy", why: "Weekend price 3.1% from Friday's close. Your weekend limit is 2%." },
     { ok: false, title: "Skipped · NVDA buy", why: "It would put 46% of your vault in NVDA. Your limit is 40%." },
   ];
   return (

@@ -15,11 +15,13 @@ export const external = {
 
 /** The live dev deployment (contracts/deployments/dev-base-sepolia-lasna.json). Testnet, public. */
 const dev = {
-  vaultFactory: "0xf124f1E52A0CB6D18CEE4552C815ee45B796298B",
-  executor: "0x7586DCD5aE62E50F10ae32968e59262E2b77bAb2",
-  tokenRegistry: "0xaEe92579EF71eD77FB743157A972150BAE151e1b",
-  leaderRegistry: "0x476A308F0D6B9A7eC11998Ea061aF1D4F9Aef2B8",
-  usdg: "0x993235d45C440d27E5e8eAcb0faD049fBd74bcE0",
+  vaultFactory: "0x158553460FFb5CAC105e7E225d5Ba1E18Efd27E1",
+  executor: "0xa0208CC0296F82Bff34d629aF81ED7B9cc276eAA",
+  tokenRegistry: "0x68dB5555665E54Ce9eEb2EC79BD972e77217093e",
+  leaderRegistry: "0x754c707ABFA220F5788E8c934df4709a44f4104A",
+  eligibility: "0x8d4c2F0b10af1Ea93702e2E9d2F2c1C8814b260a",
+  config: "0x57584f032D07d8892920779b1De229858Bd498db",
+  usdg: "0x9bb98a92c2642F653B220b4F2b854d9ba333A7F5",
 } as const satisfies Record<string, Address>;
 
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
@@ -31,5 +33,7 @@ export const alonq = {
   executor: env(process.env.NEXT_PUBLIC_EXECUTOR, isDev ? dev.executor : ZERO),
   tokenRegistry: env(process.env.NEXT_PUBLIC_TOKEN_REGISTRY, isDev ? dev.tokenRegistry : ZERO),
   leaderRegistry: env(process.env.NEXT_PUBLIC_LEADER_REGISTRY, isDev ? dev.leaderRegistry : ZERO),
+  eligibility: env(process.env.NEXT_PUBLIC_ELIGIBILITY, isDev ? dev.eligibility : ZERO),
+  config: env(process.env.NEXT_PUBLIC_ALONQ_CONFIG, isDev ? dev.config : ZERO),
   usdg: env(process.env.NEXT_PUBLIC_USDG, isDev ? dev.usdg : external.robinhoodUsdg),
 };
