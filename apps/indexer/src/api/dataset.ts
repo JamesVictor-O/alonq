@@ -15,15 +15,29 @@ const CODE_BATCH = 50;
 
 /** Wallet bytecode is checked at the latest block (the public RPC keeps no history) and cached. */
 const contractCache = new Map<string, boolean>();
+let checking: Promise<void> | null = null;
 
-async function contracts(addresses: Address[]): Promise<void> {
+/**
+ * Checks wallets' bytecode in the background, like ENS names: thousands of getCode calls against a
+ * rate-limited RPC took a cold snapshot past the web app's 20s timeout. Results show up on a later rebuild;
+ * until then a wallet counts as a person's. Failed lookups aren't cached, so they're retried next time.
+ */
+function checkContracts(addresses: Address[]): void {
+  if (checking) return;
   const todo = addresses.filter((a) => !contractCache.has(a.toLowerCase()));
+  if (todo.length === 0) return;
   const client = publicClients.robinhood;
-  for (let i = 0; i < todo.length; i += CODE_BATCH) {
-    const chunk = todo.slice(i, i + CODE_BATCH);
-    const codes = await Promise.all(chunk.map((address) => client.getCode({ address }).catch(() => undefined)));
-    chunk.forEach((a, k) => contractCache.set(a.toLowerCase(), isContractCode(codes[k])));
-  }
+  checking = (async () => {
+    for (let i = 0; i < todo.length; i += CODE_BATCH) {
+      const chunk = todo.slice(i, i + CODE_BATCH);
+      const codes = await Promise.all(chunk.map((address) => client.getCode({ address }).catch(() => null)));
+      chunk.forEach((a, k) => {
+        if (codes[k] !== null) contractCache.set(a.toLowerCase(), isContractCode(codes[k]));
+      });
+    }
+  })()
+    .catch(() => {})
+    .finally(() => (checking = null));
 }
 
 export interface Snapshot {
@@ -55,7 +69,7 @@ async function build(): Promise<Snapshot> {
     });
     byWallet.set(r.trader as Address, list);
   }
-  await contracts([...byWallet.keys()]);
+  checkContracts([...byWallet.keys()]); // flags show up on a later rebuild
   refreshEns([...byWallet.keys()]); // names show up on a later rebuild
 
   const prices: Record<string, Array<[number, number]>> = {};

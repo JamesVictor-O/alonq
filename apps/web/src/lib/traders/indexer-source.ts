@@ -11,7 +11,13 @@ const cache = new Map<string, { at: number; body: Promise<unknown> }>();
 /** The indexer didn't answer: one clear line in the logs and the error page, not a fetch stack trace. */
 export class IndexerUnavailableError extends Error {
   constructor(cause: unknown) {
-    super(`The trader indexer isn't reachable at ${INDEXER_URL}. Start it with \`pnpm indexer\` (or set INDEXER_URL).`, { cause });
+    const slow = cause instanceof Error && (cause.name === "TimeoutError" || cause.name === "AbortError");
+    super(
+      slow
+        ? `The trader indexer at ${INDEXER_URL} took longer than 20s to answer. It may still be building its first snapshot; try again shortly.`
+        : `The trader indexer isn't reachable at ${INDEXER_URL}. Start it with \`pnpm indexer\` (or set INDEXER_URL).`,
+      { cause },
+    );
     this.name = "IndexerUnavailableError";
   }
 }
