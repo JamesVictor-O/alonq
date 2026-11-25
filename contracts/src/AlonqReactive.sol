@@ -2,15 +2,20 @@
 pragma solidity ^0.8.29;
 
 import { AbstractReactive } from "reactive-lib/base/AbstractReactive.sol";
+import { AbstractPayer } from "reactive-lib/base/AbstractPayer.sol";
+import { IPayer } from "reactive-lib/interfaces/IPayer.sol";
 import { ISystemContract } from "reactive-lib/interfaces/ISystemContract.sol";
+import { LeaderTrade } from "./libraries/AlonqTypes.sol";
 
 /// @title AlonqReactive
-/// @notice Lives on Reactive Network. Watches leaders' Stock Token transfers on Robinhood Chain and, when
-/// a transfer is a trade (to or from a known venue), calls back into AlonqExecutor: one callback per
-/// batch of followers, all in parallel, so every follower is copied in about the same time.
-/// It also follows the leader registry (listing adds subscriptions, delisting removes them), keeps a
-/// follower count per leader from the executor, continues oversized batches, and drives the stop-loss
-/// sweep from Reactive's cron.
+/// @notice Lives on Reactive Network. For every leader with at least one follower it holds exactly two
+/// subscriptions on the origin chain: ERC-20 Transfer from ANY contract with the leader as sender (topic1)
+/// or as receiver (topic2). In react() it keeps only allowlisted Stock Tokens and classifies by counterparty:
+/// tokens arriving FROM an allowlisted venue are a BUY, tokens sent TO one are a SELL, anything else is a
+/// plain transfer (logged, never copied). A trade fans out as parallel callbacks to AlonqExecutor, one per
+/// batch of followers, each sized for its batch.
+/// @dev Any debt on this contract (REACT) or on the executor (destination ETH) stops execution: see
+/// `funding()` and scripts/check-reactive-funding.ts.
 contract AlonqReactive is AbstractReactive {
     uint256 internal constant TRANSFER_TOPIC = uint256(keccak256("Transfer(address,address,uint256)"));
     uint256 internal constant BATCH_PENDING_TOPIC =
@@ -18,153 +23,196 @@ contract AlonqReactive is AbstractReactive {
     uint256 internal constant SWEEP_PENDING_TOPIC = uint256(keccak256("SweepPending(uint256)"));
     uint256 internal constant FOLLOWER_COUNT_TOPIC =
         uint256(keccak256("FollowerCountChanged(address,uint256)"));
-    uint256 internal constant LEADER_LISTED_TOPIC = uint256(keccak256("LeaderListed(address,uint16)"));
-    uint256 internal constant LEADER_DELISTED_TOPIC = uint256(keccak256("LeaderDelisted(address)"));
 
     string internal constant ON_TRADE =
-        "onLeaderTrade(address,address,address,bool,uint256,uint256,uint256,uint256)";
+        "onLeaderTrade(address,(uint256,address,address,bool,uint256,bytes32,uint256),uint256,uint256,uint256)";
     string internal constant ON_SWEEP = "onCronSweep(address,uint256)";
 
-    /// @notice Followers per callback. Must match AlonqExecutor.BATCH.
-    uint256 public constant BATCH = 8;
-    /// @notice Most parallel callbacks one react() requests; beyond that, BatchPending continues.
+    /// @notice Most parallel callbacks one react() requests (keeps react() under Reactive's 900k gas cap);
+    /// beyond that, BatchPending continues.
     uint256 public constant MAX_FANOUT = 8;
-    /// @notice Gas for a trade callback: BATCH vaults at AlonqExecutor.VAULT_GAS each, plus overhead.
-    uint64 public constant TRADE_CALLBACK_GAS = 3_200_000;
-    uint64 public constant SWEEP_CALLBACK_GAS = 6_000_000;
-    /// @notice Seconds between copied trades per leader (anti-spam; PRD §12).
-    uint256 public constant COOLDOWN = 3;
+    uint256 public constant MAX_BATCH = 16;
+    /// @notice Reactive's minimum callback gas.
+    uint64 public constant MIN_CALLBACK_GAS = 100_000;
+    /// @notice Per vault: AlonqExecutor.VAULT_GAS (real v4 buys measured ~291k each on a Robinhood fork).
+    /// Per callback: authentication, valuation and events (~10k measured) with a wide margin. A full batch
+    /// of 10 requests 4.6M gas.
+    uint64 public constant VAULT_GAS = 450_000;
+    uint64 public constant CALLBACK_OVERHEAD = 100_000;
+    uint64 public constant SWEEP_CALLBACK_GAS = 7_000_000;
 
-    struct Trade {
-        address leader;
-        address token;
-        bool isBuy;
-        uint256 amount;
-    }
-
-    uint256 public immutable ORIGIN_CHAIN_ID; // Robinhood Chain: origin and destination
+    uint256 public immutable ORIGIN_CHAIN_ID; // the leaders' chain, also where the vaults live
     address public immutable EXECUTOR;
-    address public immutable LEADER_REGISTRY;
     address public immutable OWNER;
 
-    mapping(address => bool) public isLeader;
-    mapping(address => bool) public isVenue; // Uniswap PoolManager, routers, RFQ settlers
-    mapping(address => uint256) public lastCopied;
+    /// @notice Followers per callback (default 10).
+    uint256 public batchSize;
+    mapping(address => bool) public isToken; // official Stock Tokens
+    mapping(address => bool) public isVenue; // Uniswap v4 PoolManager, Universal Router, v3 pools, Rialto
+    address[] internal tokenList;
+    address[] internal venueList;
     mapping(address => uint256) public followerCount;
-    mapping(uint256 => Trade) public trades;
-    address[] public tokens;
-    address[] internal leaderList;
+    mapping(uint256 => LeaderTrade) internal trades;
     uint256 public tradeId;
 
     event TradeDetected(
-        uint256 indexed tradeId, address indexed leader, address indexed token, bool isBuy, uint256 amount
+        uint256 indexed tradeId,
+        address indexed leader,
+        address indexed token,
+        bool isBuy,
+        uint256 amount,
+        bytes32 originTx,
+        uint256 originBlock
     );
-    event LeaderAdded(address indexed leader);
-    event LeaderRemoved(address indexed leader);
+    /// @notice A leader's Stock Token moved without a venue on the other side: shown, never copied.
+    event TransferIgnored(
+        address indexed leader,
+        address indexed token,
+        address indexed counterparty,
+        uint256 amount,
+        bool received,
+        bytes32 originTx
+    );
+    event LeaderSubscribed(address indexed leader);
+    event LeaderUnsubscribed(address indexed leader);
+    event TokenSet(address indexed token, bool allowed);
     event VenueSet(address indexed venue, bool allowed);
+    event BatchSizeSet(uint256 batchSize);
+    event Funded(address indexed from, uint256 amount, uint256 balance);
+    event DebtCovered(uint256 amount, uint256 balance);
 
     error NotOwner();
+    error InvalidBatch();
 
     modifier onlyOwner() {
-        _onlyOwner();
+        if (msg.sender != OWNER) revert NotOwner();
         _;
     }
 
-    /// @param cronSource Reactive's cron emitter (legacy system contract), or address(0) for no stop-loss sweep.
-    /// @param cronTopic topic0 of the cron event to use (e.g. Cron1000, about every 17 minutes).
+    /// @param cronSource Reactive's cron emitter, or address(0) for no scheduled stop-loss sweep.
+    /// @param cronTopic topic0 of the cron event to use (e.g. Cron10000, about every 3 hours).
     constructor(
         uint256 originChainId,
         address executor,
-        address leaderRegistry,
         address[] memory tokens_,
         address[] memory venues_,
+        uint256 batchSize_,
         address cronSource,
         uint256 cronTopic
     ) payable {
-        (ORIGIN_CHAIN_ID, EXECUTOR, LEADER_REGISTRY, OWNER) =
-            (originChainId, executor, leaderRegistry, msg.sender);
-        tokens = tokens_;
+        (ORIGIN_CHAIN_ID, EXECUTOR, OWNER) = (originChainId, executor, msg.sender);
+        _setBatch(batchSize_);
+        for (uint256 i; i < tokens_.length; i++) {
+            _setToken(tokens_[i], true);
+        }
         for (uint256 i; i < venues_.length; i++) {
-            isVenue[venues_[i]] = true;
-            emit VenueSet(venues_[i], true);
+            _setVenue(venues_[i], true);
         }
         _sub(executor, BATCH_PENDING_TOPIC);
         _sub(executor, SWEEP_PENDING_TOPIC);
         _sub(executor, FOLLOWER_COUNT_TOPIC);
-        if (leaderRegistry != address(0)) {
-            _sub(leaderRegistry, LEADER_LISTED_TOPIC);
-            _sub(leaderRegistry, LEADER_DELISTED_TOPIC);
-        }
         if (cronSource != address(0)) {
             SYSTEM.subscribe(
                 block.chainid, cronSource, cronTopic, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE
             );
         }
+        if (msg.value > 0) emit Funded(msg.sender, msg.value, msg.value);
+    }
+
+    receive() external payable override(AbstractPayer, IPayer) {
+        emit Funded(msg.sender, msg.value, address(this).balance);
     }
 
     // ============================================================================================ react
 
     function react(LogRecord calldata log_) external onlySystem {
         uint256 t0 = log_.topic0;
-        if (t0 == TRANSFER_TOPIC) {
+        if (t0 == TRANSFER_TOPIC && log_.chainId == ORIGIN_CHAIN_ID && log_.contractAddress != EXECUTOR) {
             _onTransfer(log_);
         } else if (log_.contractAddress == EXECUTOR) {
             if (t0 == FOLLOWER_COUNT_TOPIC) {
-                followerCount[address(uint160(log_.topic1))] = abi.decode(log_.data, (uint256));
+                _onFollowers(address(uint160(log_.topic1)), abi.decode(log_.data, (uint256)));
             } else if (t0 == BATCH_PENDING_TOPIC) {
-                uint256 nextCursor = abi.decode(log_.data, (uint256));
-                _requestTrade(log_.topic1, trades[log_.topic1], nextCursor, nextCursor + BATCH);
+                uint256 next = abi.decode(log_.data, (uint256));
+                LeaderTrade memory t = trades[log_.topic1];
+                _requestTrade(t, next, next + batchSize, followerCount[t.leader]);
             } else if (t0 == SWEEP_PENDING_TOPIC) {
                 _callback(
                     abi.encodeWithSignature(ON_SWEEP, address(0), abi.decode(log_.data, (uint256))),
                     SWEEP_CALLBACK_GAS
                 );
             }
-        } else if (log_.contractAddress == LEADER_REGISTRY) {
-            address leader = address(uint160(log_.topic1));
-            if (t0 == LEADER_LISTED_TOPIC) _addLeader(leader);
-            else if (t0 == LEADER_DELISTED_TOPIC) _removeLeader(leader);
         } else {
             // Cron tick: start a stop-loss sweep from the first vault.
             _callback(abi.encodeWithSignature(ON_SWEEP, address(0), uint256(0)), SWEEP_CALLBACK_GAS);
         }
     }
 
+    /// @notice BUY, SELL or plain transfer, from the counterparty. Pure: exposed for tests and tools.
+    /// @return kind 1 = buy, 2 = sell, 3 = transfer, 0 = not about a followed leader.
+    function classify(address token, address from, address to)
+        public
+        view
+        returns (uint8 kind, address leader, address counterparty)
+    {
+        if (!isToken[token]) return (0, address(0), address(0));
+        bool toLeader = followerCount[to] > 0;
+        bool fromLeader = followerCount[from] > 0;
+        if (toLeader && !fromLeader) return (isVenue[from] ? 1 : 3, to, from);
+        if (fromLeader && !toLeader) return (isVenue[to] ? 2 : 3, from, to);
+        if (toLeader && fromLeader) return (3, to, from); // leader to leader: a transfer
+        return (0, address(0), address(0));
+    }
+
     function _onTransfer(LogRecord calldata log_) internal {
-        address from = address(uint160(log_.topic1));
-        address to = address(uint160(log_.topic2));
-        bool isBuy = isLeader[to] && isVenue[from];
-        bool isSell = isLeader[from] && isVenue[to];
-        if (!isBuy && !isSell) return; // gifts and wallet moves are not trades
+        (uint8 kind, address leader, address counterparty) =
+            classify(log_.contractAddress, address(uint160(log_.topic1)), address(uint160(log_.topic2)));
+        if (kind == 0) return;
+        if (kind == 3) {
+            emit TransferIgnored(
+                leader,
+                log_.contractAddress,
+                counterparty,
+                abi.decode(log_.data, (uint256)),
+                leader == address(uint160(log_.topic2)),
+                bytes32(log_.txHash)
+            );
+            return;
+        }
+        _trade(
+            LeaderTrade({
+                tradeId: ++tradeId,
+                leader: leader,
+                token: log_.contractAddress,
+                isBuy: kind == 1,
+                amount: abi.decode(log_.data, (uint256)),
+                originTx: bytes32(log_.txHash),
+                originBlock: log_.blockNumber
+            })
+        );
+    }
 
-        address leader = isBuy ? to : from;
-        if (block.timestamp - lastCopied[leader] < COOLDOWN) return;
-        lastCopied[leader] = block.timestamp;
-
-        uint256 count = followerCount[leader];
-        if (count == 0) return; // nobody to copy for: don't pay for a callback
-
-        uint256 id = ++tradeId;
-        Trade memory trade = Trade(leader, log_.contractAddress, isBuy, abi.decode(log_.data, (uint256)));
-        trades[id] = trade;
-        emit TradeDetected(id, leader, trade.token, isBuy, trade.amount);
-
-        // One callback per batch, all requested now, so the last follower isn't a round trip behind.
-        uint256 batches = (count + BATCH - 1) / BATCH;
+    /// @dev Record the trade and request one callback per batch, all now, so the last follower isn't a
+    /// round trip behind.
+    function _trade(LeaderTrade memory t) internal {
+        trades[t.tradeId] = t;
+        emit TradeDetected(t.tradeId, t.leader, t.token, t.isBuy, t.amount, t.originTx, t.originBlock);
+        uint256 count = followerCount[t.leader];
+        uint256 b = batchSize;
+        uint256 batches = (count + b - 1) / b;
         if (batches > MAX_FANOUT) batches = MAX_FANOUT;
-        uint256 planned = batches * BATCH;
-        for (uint256 b; b < batches; b++) {
-            _requestTrade(id, trade, b * BATCH, planned);
+        uint256 planned = batches * b;
+        for (uint256 i; i < batches; i++) {
+            _requestTrade(t, i * b, planned, count);
         }
     }
 
-    function _requestTrade(uint256 id, Trade memory t, uint256 cursor, uint256 planned) internal {
-        _callback(
-            abi.encodeWithSignature(
-                ON_TRADE, address(0), t.leader, t.token, t.isBuy, t.amount, id, cursor, planned
-            ),
-            TRADE_CALLBACK_GAS
-        );
+    /// @dev Gas sized for the vaults this batch actually reaches.
+    function _requestTrade(LeaderTrade memory t, uint256 cursor, uint256 planned, uint256 count) internal {
+        uint256 b = batchSize;
+        uint256 n = count > cursor ? count - cursor : 1;
+        if (n > b) n = b;
+        _callback(abi.encodeWithSignature(ON_TRADE, address(0), t, cursor, b, planned), callbackGas(n));
     }
 
     function _callback(bytes memory payload, uint64 gasLimit) internal {
@@ -175,43 +223,43 @@ contract AlonqReactive is AbstractReactive {
         );
     }
 
-    // ========================================================================================== leaders
-
-    function _addLeader(address leader) internal {
-        if (isLeader[leader]) return;
-        isLeader[leader] = true;
-        leaderList.push(leader);
-        for (uint256 i; i < tokens.length; i++) {
-            _subLeader(tokens[i], leader, true);
-        }
-        emit LeaderAdded(leader);
+    /// @notice Callback gas for `vaults` vaults: overhead plus VAULT_GAS each, never below Reactive's minimum.
+    function callbackGas(uint256 vaults) public pure returns (uint64) {
+        // casting to 'uint64' is safe because vaults <= MAX_BATCH keeps this far below 2^64
+        // forge-lint: disable-next-line(unsafe-typecast)
+        uint64 g = CALLBACK_OVERHEAD + VAULT_GAS * uint64(vaults);
+        return g < MIN_CALLBACK_GAS ? MIN_CALLBACK_GAS : g;
     }
 
-    function _removeLeader(address leader) internal {
-        if (!isLeader[leader]) return;
-        isLeader[leader] = false;
-        for (uint256 i; i < leaderList.length; i++) {
-            if (leaderList[i] == leader) {
-                leaderList[i] = leaderList[leaderList.length - 1];
-                leaderList.pop();
-                break;
-            }
+    // ================================================================================== subscriptions
+
+    /// @dev Subscribe on a leader's first follower, unsubscribe after the last one leaves.
+    function _onFollowers(address leader, uint256 count) internal {
+        uint256 prev = followerCount[leader];
+        followerCount[leader] = count;
+        if (prev == 0 && count > 0) {
+            _subLeader(leader, true);
+            emit LeaderSubscribed(leader);
+        } else if (prev > 0 && count == 0) {
+            _subLeader(leader, false);
+            emit LeaderUnsubscribed(leader);
         }
-        for (uint256 i; i < tokens.length; i++) {
-            _subLeader(tokens[i], leader, false);
-        }
-        emit LeaderRemoved(leader);
     }
 
-    /// @dev Buys: Transfer(*, leader). Sells: Transfer(leader, *). unsubscribe must mirror subscribe exactly.
-    function _subLeader(address token, address leader, bool on) internal {
+    /// @dev Transfer from any contract: topic1 = leader (sent) and topic2 = leader (received). unsubscribe
+    /// must mirror subscribe exactly.
+    function _subLeader(address leader, bool on) internal {
         uint256 l = uint256(uint160(leader));
         if (on) {
-            SYSTEM.subscribe(ORIGIN_CHAIN_ID, token, TRANSFER_TOPIC, REACTIVE_IGNORE, l, REACTIVE_IGNORE);
-            SYSTEM.subscribe(ORIGIN_CHAIN_ID, token, TRANSFER_TOPIC, l, REACTIVE_IGNORE, REACTIVE_IGNORE);
+            SYSTEM.subscribe(ORIGIN_CHAIN_ID, address(0), TRANSFER_TOPIC, l, REACTIVE_IGNORE, REACTIVE_IGNORE);
+            SYSTEM.subscribe(ORIGIN_CHAIN_ID, address(0), TRANSFER_TOPIC, REACTIVE_IGNORE, l, REACTIVE_IGNORE);
         } else {
-            SYSTEM.unsubscribe(ORIGIN_CHAIN_ID, token, TRANSFER_TOPIC, REACTIVE_IGNORE, l, REACTIVE_IGNORE);
-            SYSTEM.unsubscribe(ORIGIN_CHAIN_ID, token, TRANSFER_TOPIC, l, REACTIVE_IGNORE, REACTIVE_IGNORE);
+            SYSTEM.unsubscribe(
+                ORIGIN_CHAIN_ID, address(0), TRANSFER_TOPIC, l, REACTIVE_IGNORE, REACTIVE_IGNORE
+            );
+            SYSTEM.unsubscribe(
+                ORIGIN_CHAIN_ID, address(0), TRANSFER_TOPIC, REACTIVE_IGNORE, l, REACTIVE_IGNORE
+            );
         }
     }
 
@@ -221,31 +269,23 @@ contract AlonqReactive is AbstractReactive {
 
     // ============================================================================================ owner
 
-    /// @notice Manual fallback for adding a leader (normally driven by LeaderListed).
-    function addLeader(address leader) external onlyOwner {
-        _addLeader(leader);
-    }
-
-    function removeLeader(address leader) external onlyOwner {
-        _removeLeader(leader);
+    function setToken(address token, bool allowed) external onlyOwner {
+        _setToken(token, allowed);
     }
 
     function setVenue(address venue, bool allowed) external onlyOwner {
-        isVenue[venue] = allowed;
-        emit VenueSet(venue, allowed);
+        _setVenue(venue, allowed);
     }
 
-    /// @notice Start watching a newly activated token for every current leader.
-    function addToken(address token) external onlyOwner {
-        tokens.push(token);
-        for (uint256 i; i < leaderList.length; i++) {
-            _subLeader(token, leaderList[i], true);
-        }
+    function setBatchSize(uint256 batchSize_) external onlyOwner {
+        _setBatch(batchSize_);
     }
 
     /// @notice Pay any outstanding debt to the system contract from this contract's REACT balance.
     function coverDebt() external {
+        uint256 debt = SYSTEM.debt(address(this));
         _coverDebt();
+        emit DebtCovered(debt, address(this).balance);
     }
 
     /// @notice Return spare REACT (the operator's fee balance; no user funds live here).
@@ -253,11 +293,40 @@ contract AlonqReactive is AbstractReactive {
         _pay(to, amount);
     }
 
-    function leaders() external view returns (address[] memory) {
-        return leaderList;
+    // ============================================================================================ views
+
+    /// @notice REACT available and what's owed to the system contract. Any debt stops all execution.
+    function funding() external view returns (uint256 balance, uint256 debt) {
+        return (address(this).balance, SYSTEM.debt(address(this)));
     }
 
-    function _onlyOwner() internal view {
-        if (msg.sender != OWNER) revert NotOwner();
+    function tokens() external view returns (address[] memory) {
+        return tokenList;
+    }
+
+    function venues() external view returns (address[] memory) {
+        return venueList;
+    }
+
+    function trade(uint256 id) external view returns (LeaderTrade memory) {
+        return trades[id];
+    }
+
+    function _setToken(address token, bool allowed) internal {
+        if (allowed && !isToken[token]) tokenList.push(token);
+        isToken[token] = allowed;
+        emit TokenSet(token, allowed);
+    }
+
+    function _setVenue(address venue, bool allowed) internal {
+        if (allowed && !isVenue[venue]) venueList.push(venue);
+        isVenue[venue] = allowed;
+        emit VenueSet(venue, allowed);
+    }
+
+    function _setBatch(uint256 b) internal {
+        if (b == 0 || b > MAX_BATCH) revert InvalidBatch();
+        batchSize = b;
+        emit BatchSizeSet(b);
     }
 }

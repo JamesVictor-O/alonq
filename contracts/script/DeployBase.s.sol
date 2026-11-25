@@ -8,38 +8,48 @@ import { IPayable } from "reactive-lib/interfaces/IPayable.sol";
 import { AlonqReactive } from "../src/AlonqReactive.sol";
 import { AlonqExecutor } from "../src/AlonqExecutor.sol";
 import { AlonqVaultFactory } from "../src/AlonqVaultFactory.sol";
+import { AlonqConfig } from "../src/AlonqConfig.sol";
 import { TokenRegistry } from "../src/TokenRegistry.sol";
 import { LeaderRegistry } from "../src/LeaderRegistry.sol";
-import { IAlonqSwap } from "../src/interfaces/IAlonqSwap.sol";
+import { EligibilityRegistry } from "../src/EligibilityRegistry.sol";
+import { ISwapAdapter } from "../src/interfaces/ISwapAdapter.sol";
+import { IAggregatorV3 } from "../src/interfaces/IAggregatorV3.sol";
 
 /// @notice Deploys the ALONQ core across two chains in one run:
-///   destination (Robinhood Chain, or Base Sepolia in dev): TokenRegistry, LeaderRegistry, AlonqExecutor,
-///   AlonqVaultFactory (which deploys the vault implementation);
+///   destination (Robinhood Chain, or Base Sepolia in dev): TokenRegistry, AlonqConfig, EligibilityRegistry,
+///   LeaderRegistry, AlonqExecutor, AlonqVaultFactory (which deploys the vault implementation);
 ///   Reactive Network (mainnet, or Lasna in dev): AlonqReactive.
-/// The executor must know the reactive contract (to authenticate callbacks) and the reactive contract
-/// must know the executor (to address callbacks), so the reactive address is predicted from the
-/// deployer's nonce on the Reactive chain first. Don't send other transactions from the deployer on the
-/// Reactive chain while a deploy runs.
+/// The executor must know the reactive contract (to authenticate callbacks) and the reactive contract must
+/// know the executor (to address callbacks), so the reactive address is predicted from the deployer's nonce
+/// on the Reactive chain first. Don't send other transactions from the deployer on the Reactive chain while
+/// a deploy runs.
 abstract contract DeployBase is Script {
+    /// @notice Everything that differs per network.
     struct Config {
-        string destFork; // rpc_endpoints alias in foundry.toml
-        string reactiveFork;
-        uint256 destChainId;
+        uint256 destChainId; // also the origin chain: leaders trade where the vaults live
         uint256 reactiveChainId;
-        address callbackProxy;
+        address callbackProxy; // Reactive's callback proxy on the destination chain
         address usdg;
-        address swap; // IAlonqSwap adapter
-        TokenRegistry.Seed[] seeds; // initial official token list
+        address adapter; // ISwapAdapter
+        TokenRegistry.Seed[] seeds; // official Stock Tokens, their feeds and live staleness
         address[] venues; // where a leader's tokens come from / go to in a trade
-        address cronSource; // address(0): no stop-loss sweep
+        address sequencerFeed; // Chainlink L2 Sequencer Uptime Feed, or address(0)
+        uint32 maxHeldAge;
+        uint256 feePerCopyUsd; // USDG units, at most $0.50
+        address feeRecipient;
+        uint256 batchSize; // vaults per callback
+        uint32 termsVersion;
+        bytes2[] blockedCountries;
+        address cronSource; // address(0): no scheduled stop-loss sweep
         uint256 cronTopic;
-        uint256 minTrade; // USDG units
         uint256 executorFunding; // destination native token, for callback fees
         uint256 reactiveFunding; // REACT / lREACT, for react() fees
     }
 
     struct Core {
         TokenRegistry registry;
+        AlonqConfig config;
+        EligibilityRegistry eligibility;
         LeaderRegistry leaders;
         AlonqExecutor executor;
         AlonqVaultFactory factory;
@@ -66,12 +76,17 @@ abstract contract DeployBase is Script {
         k.destStartBlock = block.number;
         vm.startBroadcast(pk);
         k.registry = new TokenRegistry(deployer, IERC20Metadata(c.usdg), c.seeds);
+        k.config = new AlonqConfig(deployer, IAggregatorV3(c.sequencerFeed));
+        if (c.maxHeldAge != 0 && c.maxHeldAge != k.config.maxHeldAge()) k.config.setMaxHeldAge(c.maxHeldAge);
+        if (c.feePerCopyUsd > 0) k.config.setFee(c.feePerCopyUsd, c.feeRecipient);
+        k.eligibility = new EligibilityRegistry(deployer, c.termsVersion, c.blockedCountries);
         k.leaders = new LeaderRegistry();
         k.executor = new AlonqExecutor{ value: c.executorFunding }(
             IPayable(payable(c.callbackProxy)), predicted, k.registry, k.leaders
         );
-        k.factory =
-            new AlonqVaultFactory(k.executor, k.registry, IERC20(c.usdg), IAlonqSwap(c.swap), c.minTrade);
+        k.factory = new AlonqVaultFactory(
+            k.executor, k.registry, k.config, k.eligibility, IERC20(c.usdg), ISwapAdapter(c.adapter)
+        );
         k.executor.setFactory(address(k.factory));
         vm.stopBroadcast();
         k.vaultImplementation = k.factory.IMPLEMENTATION(); // read while on the destination fork
@@ -85,13 +100,7 @@ abstract contract DeployBase is Script {
         k.reactiveStartBlock = block.number;
         vm.startBroadcast(pk);
         k.reactive = new AlonqReactive{ value: c.reactiveFunding }(
-            c.destChainId,
-            address(k.executor),
-            address(k.leaders),
-            tokens,
-            c.venues,
-            c.cronSource,
-            c.cronTopic
+            c.destChainId, address(k.executor), tokens, c.venues, c.batchSize, c.cronSource, c.cronTopic
         );
         vm.stopBroadcast();
         require(address(k.reactive) == predicted, "reactive address != prediction: rerun the deploy");
@@ -103,10 +112,13 @@ abstract contract DeployBase is Script {
         vm.serializeUint(KEY, "reactiveChainId", c.reactiveChainId);
         vm.serializeUint(KEY, "destStartBlock", k.destStartBlock);
         vm.serializeUint(KEY, "reactiveStartBlock", k.reactiveStartBlock);
+        vm.serializeUint(KEY, "termsVersion", c.termsVersion);
         vm.serializeAddress(KEY, "usdg", c.usdg);
-        vm.serializeAddress(KEY, "swap", c.swap);
+        vm.serializeAddress(KEY, "adapter", c.adapter);
         vm.serializeAddress(KEY, "callbackProxy", c.callbackProxy);
         vm.serializeAddress(KEY, "tokenRegistry", address(k.registry));
+        vm.serializeAddress(KEY, "config", address(k.config));
+        vm.serializeAddress(KEY, "eligibility", address(k.eligibility));
         vm.serializeAddress(KEY, "leaderRegistry", address(k.leaders));
         vm.serializeAddress(KEY, "executor", address(k.executor));
         vm.serializeAddress(KEY, "factory", address(k.factory));
@@ -114,11 +126,22 @@ abstract contract DeployBase is Script {
         string memory json = vm.serializeAddress(KEY, "reactive", address(k.reactive));
         vm.writeJson(json, path);
 
-        console.log("TokenRegistry   ", address(k.registry));
-        console.log("LeaderRegistry  ", address(k.leaders));
-        console.log("AlonqExecutor   ", address(k.executor));
-        console.log("AlonqVaultFactory", address(k.factory));
-        console.log("AlonqReactive   ", address(k.reactive));
+        console.log("TokenRegistry      ", address(k.registry));
+        console.log("AlonqConfig        ", address(k.config));
+        console.log("EligibilityRegistry", address(k.eligibility));
+        console.log("LeaderRegistry     ", address(k.leaders));
+        console.log("AlonqExecutor      ", address(k.executor));
+        console.log("AlonqVaultFactory  ", address(k.factory));
+        console.log("AlonqReactive      ", address(k.reactive));
         console.log("written to", path);
+    }
+
+    /// @dev US, Canada, UK, Switzerland, UAE and sanctioned jurisdictions: the app blocks the same list.
+    function _blocked() internal pure returns (bytes2[] memory b) {
+        b = new bytes2[](11);
+        (b[0], b[1], b[2], b[3], b[4]) =
+            (bytes2("US"), bytes2("CA"), bytes2("GB"), bytes2("CH"), bytes2("AE"));
+        (b[5], b[6], b[7], b[8], b[9], b[10]) =
+            (bytes2("CU"), bytes2("IR"), bytes2("KP"), bytes2("SY"), bytes2("RU"), bytes2("BY"));
     }
 }

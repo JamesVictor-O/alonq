@@ -7,17 +7,22 @@ import { IPayable } from "reactive-lib/interfaces/IPayable.sol";
 import { AlonqVault } from "./AlonqVault.sol";
 import { TokenRegistry } from "./TokenRegistry.sol";
 import { LeaderRegistry } from "./LeaderRegistry.sol";
+import { LeaderTrade, SkipReason } from "./libraries/AlonqTypes.sol";
+import { PriceGuard } from "./libraries/PriceGuard.sol";
 
 /// @title AlonqExecutor
-/// @notice The only contract that receives ALONQ callbacks on Robinhood Chain. It authenticates each
-/// callback (callback proxy + the ALONQ reactive contract), values the leader's trade once, then walks
-/// one batch of that leader's follower vaults. Each vault decides for itself under its own rules.
-/// @dev Holds no user funds. Holds ETH to pay for callbacks (the proxy pulls it via `pay`).
+/// @notice The only contract that receives ALONQ callbacks on the destination chain, and the only caller a
+/// vault accepts for trades. It authenticates each callback (callback proxy + the ALONQ reactive contract),
+/// values the leader's trade once (USD at the feed price for buys, the fraction sold for sells), then walks
+/// one batch of that leader's follower vaults. Each vault decides for itself under its own rules; a vault
+/// that fails is reported and the batch carries on.
+/// @dev Holds no user funds and has no path to move them: it only calls vault.copy / vault.checkStop, whose
+/// swaps return output to the vault. It holds ETH to pay for callbacks (the proxy pulls it via `pay`).
 contract AlonqExecutor is AbstractCallback {
-    /// @notice Vaults per callback. Must match AlonqReactive.BATCH.
-    uint256 public constant BATCH = 8;
-    /// @notice Gas cap per vault, so one expensive or broken vault can't starve the rest of the batch.
-    uint256 public constant VAULT_GAS = 350_000;
+    /// @notice Gas cap per vault in a batch, so one expensive or broken vault can't starve the rest.
+    /// Measured: ~291k per vault for real Uniswap v4 buys on a Robinhood fork (test/fork, 10 vaults in
+    /// 2.91M), 229k for a cold first buy with the mock adapter (test/Gas.t.sol). Set ~1.55x the real figure.
+    uint256 public constant VAULT_GAS = 450_000;
     /// @notice Vaults per stop-loss sweep callback.
     uint256 public constant SWEEP_BATCH = 16;
 
@@ -33,29 +38,49 @@ contract AlonqExecutor is AbstractCallback {
     mapping(address vault => address) public leaderOf;
 
     event VaultRegistered(address indexed vault);
-    /// @notice AlonqReactive tracks this to fan out one callback per batch.
+    /// @notice AlonqReactive tracks this to subscribe to a leader on the first follower and drop them after the last.
     event FollowerCountChanged(address indexed leader, uint256 count);
     /// @notice More followers than the planned batches covered; AlonqReactive sends the next batch.
     event BatchPending(uint256 indexed tradeId, address indexed leader, uint256 nextCursor);
     event TradeProcessed(
         uint256 indexed tradeId,
         address indexed leader,
+        address indexed token,
+        bool isBuy,
+        uint256 amount,
+        uint256 valueOrFraction,
+        bytes32 originTx,
         uint256 cursor,
-        uint256 processed,
-        uint256 valueOrFraction
+        uint256 processed
+    );
+    /// @notice A vault's copy call itself failed (out of gas, unexpected revert): SkipReason.ExecutionFailed.
+    event CopyFailed(
+        address indexed vault,
+        uint256 indexed tradeId,
+        address indexed leader,
+        address token,
+        bool isBuy,
+        SkipReason reason,
+        bytes32 originTx,
+        bytes revertData
     );
     event SweepPending(uint256 nextCursor);
     event SweepProcessed(uint256 cursor, uint256 checked, uint256 stopped);
+    event StopLossChecked(address indexed vault, bool stopped);
+    /// @notice ETH received for callback fees, and debt paid to the callback proxy: for funding monitors.
+    event Funded(address indexed from, uint256 amount, uint256 balance);
+    event DebtCovered(uint256 amount, uint256 balance);
 
     error OnlyDeployer();
     error OnlyFactory();
     error OnlyVault();
+    error NotAVault();
     error FactoryAlreadySet();
     error LeaderNotListed();
     error AlreadyFollowing();
     error NotFollowing();
 
-    /// @param callbackProxy Reactive callback proxy on this chain (Robinhood: 0x476F…3585).
+    /// @param callbackProxy Reactive callback proxy on this chain.
     /// @param reactiveContract The AlonqReactive contract on Reactive Network (the only callback sender).
     constructor(
         IPayable callbackProxy,
@@ -66,6 +91,11 @@ contract AlonqExecutor is AbstractCallback {
         REGISTRY = registry_;
         LEADERS = leaders_;
         DEPLOYER = msg.sender;
+        if (msg.value > 0) emit Funded(msg.sender, msg.value, msg.value);
+    }
+
+    receive() external payable override {
+        emit Funded(msg.sender, msg.value, address(this).balance);
     }
 
     /// @notice One-time wiring, in the deploy script (the factory needs this contract's address first).
@@ -112,46 +142,27 @@ contract AlonqExecutor is AbstractCallback {
 
     // ============================================================================== callbacks
 
-    /// @notice Copy one leader trade into followers[cursor .. cursor + BATCH).
-    /// @param rc Overwritten by Reactive with the sending reactive contract's address.
-    /// @param planned How many followers the reactive contract's parallel callbacks cover. Only the
-    /// batch that reaches `planned` asks for more (BatchPending), so parallel batches never double up.
+    /// @notice Copy one leader trade into followers[cursor .. cursor + count). The ONLY way a trade starts.
+    /// @param rc Overwritten by Reactive with the requesting reactive contract's address.
+    /// @param planned Followers the reactive contract's parallel callbacks cover. Only the batch that reaches
+    /// `planned` asks for more (BatchPending), so parallel batches never double up.
     function onLeaderTrade(
         address rc,
-        address leader,
-        address token,
-        bool isBuy,
-        uint256 amount,
-        uint256 tradeId,
+        LeaderTrade calldata t,
         uint256 cursor,
+        uint256 count,
         uint256 planned
     ) external onlyServiceProvider onlyCallbackSender(rc) {
-        address[] storage list = followers[leader];
+        address[] storage list = followers[t.leader];
         uint256 n = list.length;
-        uint256 end = cursor + BATCH < n ? cursor + BATCH : n;
-
-        // Value the leader's trade once for the whole batch.
-        uint256 valueOrFraction;
-        if (isBuy) {
-            TokenRegistry.Quote memory q = REGISTRY.quote(token);
-            valueOrFraction = amount * q.price / 10 ** q.decimals; // leader's notional in USDG
-        } else {
-            // Fraction of the position the leader sold: amount / (balance before the sale).
-            uint256 remaining = IERC20(token).balanceOf(leader);
-            valueOrFraction = amount * 1e18 / (remaining + amount);
-        }
+        uint256 end = cursor + count < n ? cursor + count : n;
+        uint256 valueOrFraction = _value(t);
 
         for (uint256 i = cursor; i < end; i++) {
-            AlonqVault vault = AlonqVault(list[i]);
-            if (isBuy) {
-                try vault.copyBuy{ gas: VAULT_GAS }(token, valueOrFraction, tradeId) { } catch { }
-            } else {
-                try vault.copySell{ gas: VAULT_GAS }(token, valueOrFraction, tradeId) { } catch { }
-            }
+            _copyOne(AlonqVault(list[i]), t, valueOrFraction);
         }
-
-        emit TradeProcessed(tradeId, leader, cursor, end > cursor ? end - cursor : 0, valueOrFraction);
-        if (end < n && end >= planned) emit BatchPending(tradeId, leader, end);
+        _processed(t, valueOrFraction, cursor, end > cursor ? end - cursor : 0);
+        if (end < n && end >= planned) emit BatchPending(t.tradeId, t.leader, end);
     }
 
     /// @notice Stop-loss sweep over allVaults[cursor .. cursor + SWEEP_BATCH), driven by Reactive cron.
@@ -168,9 +179,19 @@ contract AlonqExecutor is AbstractCallback {
         if (end < n) emit SweepPending(end);
     }
 
+    /// @notice Enforce one vault's stop-loss now. Anyone may call it (a scheduled job, a keeper, the owner):
+    /// it only acts when the vault is below its own floor, and only sells into USDG held by that vault.
+    function checkStopLoss(address vault) external returns (bool stopped) {
+        if (!isVault[vault]) revert NotAVault();
+        stopped = AlonqVault(vault).checkStop();
+        emit StopLossChecked(vault, stopped);
+    }
+
     /// @notice Pay any outstanding callback debt from this contract's ETH balance.
     function coverDebt() external {
+        uint256 debt = _SERVICE_PROVIDER.debt(address(this));
         _coverDebt();
+        emit DebtCovered(debt, address(this).balance);
     }
 
     /// @notice Return spare ETH (the operator's callback-fee balance; no user funds live here).
@@ -180,6 +201,11 @@ contract AlonqExecutor is AbstractCallback {
     }
 
     // ================================================================================== views
+
+    /// @notice ETH available for callbacks and what's owed to the callback proxy. Any debt stops callbacks.
+    function funding() external view returns (uint256 balance, uint256 debt) {
+        return (address(this).balance, _SERVICE_PROVIDER.debt(address(this)));
+    }
 
     function followerCount(address leader) external view returns (uint256) {
         return followers[leader].length;
@@ -201,5 +227,42 @@ contract AlonqExecutor is AbstractCallback {
 
     function vaultCount() external view returns (uint256) {
         return allVaults.length;
+    }
+
+    /// @dev One vault, gas-capped; a failure is reported and the batch carries on.
+    function _copyOne(AlonqVault vault, LeaderTrade calldata t, uint256 valueOrFraction) internal {
+        try vault.copy{ gas: VAULT_GAS }(t, valueOrFraction) { }
+        catch (bytes memory err) {
+            emit CopyFailed(
+                address(vault),
+                t.tradeId,
+                t.leader,
+                t.token,
+                t.isBuy,
+                SkipReason.ExecutionFailed,
+                t.originTx,
+                err
+            );
+        }
+    }
+
+    function _processed(LeaderTrade calldata t, uint256 valueOrFraction, uint256 cursor, uint256 processed)
+        internal
+    {
+        emit TradeProcessed(
+            t.tradeId, t.leader, t.token, t.isBuy, t.amount, valueOrFraction, t.originTx, cursor, processed
+        );
+    }
+
+    /// @dev A buy in USD at the feed price (whatever the leader paid with); a sell as the fraction of the
+    /// position sold, from the leader's balance AFTER the sale: amount / (balanceAfter + amount).
+    function _value(LeaderTrade calldata t) internal view returns (uint256) {
+        if (t.isBuy) {
+            TokenRegistry.Quote memory q = REGISTRY.quote(t.token);
+            return PriceGuard.value(t.amount, q.price, q.decimals);
+        }
+        if (t.amount == 0) return 0;
+        uint256 after_ = IERC20(t.token).balanceOf(t.leader);
+        return t.amount * 1e18 / (after_ + t.amount);
     }
 }

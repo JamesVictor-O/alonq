@@ -1,24 +1,32 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.29;
 
+import { Ownable } from "@openzeppelin/contracts/access/Ownable.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import { IAlonqSwap } from "./interfaces/IAlonqSwap.sol";
+import { ISwapAdapter } from "./interfaces/ISwapAdapter.sol";
 import { IPoolManagerV4, IUnlockCallback } from "./interfaces/IPoolManagerV4.sol";
 
-/// @title UniswapV4Swap
+/// @title UniswapV4Adapter
 /// @notice ALONQ's swap adapter for Uniswap v4 on Robinhood Chain. Talks to the PoolManager directly
-/// (unlock → swap each hop → settle the input → take the output), so there's no router or Permit2 in
-/// the path and nothing else holds approvals.
+/// (unlock → swap each hop → settle the input → take the output) rather than through the Universal
+/// Router, so there's no router or Permit2 in the path and nothing else holds approvals.
 ///
-/// A route is `abi.encode(PoolKey[])`: the pools to cross in order. Each hop's input is the previous
-/// hop's output, so intermediate currencies (e.g. native ETH in USDG → ETH → NVDA) net to zero inside
-/// the PoolManager and never touch this contract. Only ERC-20s go in and out.
+/// Each token has a buy path and a sell path (`PoolKey[]`), set by the owner to the deepest pools (on
+/// Robinhood Chain NVDA's is USDG → ETH → NVDA). Intermediate currencies net to zero inside the
+/// PoolManager and never touch this contract. A bad path can't cost a vault anything beyond the guard:
+/// the vault sets `minOut` from the Chainlink price and checks its own balance afterwards.
 ///
-/// The adapter holds nothing between calls: it pulls exactly `amountIn` from the caller, returns any
-/// unused input, and sends the output straight to `recipient`.
-contract UniswapV4Swap is IAlonqSwap, IUnlockCallback {
+/// The adapter holds nothing between calls: it pulls exactly the input from the caller, returns any
+/// unused input, and the PoolManager's take() sends the output straight back to the caller.
+contract UniswapV4Adapter is ISwapAdapter, IUnlockCallback, Ownable {
     using SafeERC20 for IERC20;
+
+    IERC20 public immutable USDG;
+    mapping(address token => bytes) public buyRoute; // abi.encode(PoolKey[]) USDG → token
+    mapping(address token => bytes) public sellRoute; // token → USDG
+
+    event RouteSet(address indexed token, bytes buyRoute, bytes sellRoute);
 
     // v4-core TickMath bounds: swap with no price limit; `minOut` is the price check.
     uint160 internal constant MIN_SQRT_PRICE_LIMIT = 4_295_128_739 + 1;
@@ -41,26 +49,42 @@ contract UniswapV4Swap is IAlonqSwap, IUnlockCallback {
     error BadRoute();
     error NativeNotSupported();
 
-    constructor(IPoolManagerV4 poolManager) {
+    constructor(address owner_, IPoolManagerV4 poolManager, IERC20 usdg) Ownable(owner_) {
         POOL_MANAGER = poolManager;
+        USDG = usdg;
     }
 
-    /// @inheritdoc IAlonqSwap
-    function swapExactIn(
-        address tokenIn,
-        address tokenOut,
-        uint256 amountIn,
-        uint256 minOut,
-        bytes calldata route,
-        address recipient
-    ) external returns (uint256 amountOut) {
+    /// @notice The pools a token trades through, each `abi.encode(PoolKey[])`.
+    function setRoute(address token, bytes calldata buyRoute_, bytes calldata sellRoute_) external onlyOwner {
+        abi.decode(buyRoute_, (IPoolManagerV4.PoolKey[])); // reverts on a malformed route
+        abi.decode(sellRoute_, (IPoolManagerV4.PoolKey[]));
+        (buyRoute[token], sellRoute[token]) = (buyRoute_, sellRoute_);
+        emit RouteSet(token, buyRoute_, sellRoute_);
+    }
+
+    /// @inheritdoc ISwapAdapter
+    function buy(address token, uint256 usdgIn, uint256 minOut) external returns (uint256 tokensOut) {
+        return _swap(address(USDG), token, usdgIn, minOut, buyRoute[token]);
+    }
+
+    /// @inheritdoc ISwapAdapter
+    function sell(address token, uint256 amountIn, uint256 minOut) external returns (uint256 usdgOut) {
+        return _swap(token, address(USDG), amountIn, minOut, sellRoute[token]);
+    }
+
+    /// @dev Output always goes to msg.sender (the vault): there's no other recipient.
+    function _swap(address tokenIn, address tokenOut, uint256 amountIn, uint256 minOut, bytes memory route)
+        internal
+        returns (uint256 amountOut)
+    {
         if (tokenIn == address(0) || tokenOut == address(0)) revert NativeNotSupported();
+        if (route.length == 0) revert BadRoute();
         IPoolManagerV4.PoolKey[] memory path = abi.decode(route, (IPoolManagerV4.PoolKey[]));
         if (path.length == 0 || amountIn == 0 || amountIn > uint256(type(int256).max)) revert BadRoute();
 
         IERC20(tokenIn).safeTransferFrom(msg.sender, address(this), amountIn);
         bytes memory result = POOL_MANAGER.unlock(
-            abi.encode(Job(msg.sender, tokenIn, tokenOut, amountIn, minOut, recipient, path))
+            abi.encode(Job(msg.sender, tokenIn, tokenOut, amountIn, minOut, msg.sender, path))
         );
         uint256 used;
         (amountOut, used) = abi.decode(result, (uint256, uint256));
@@ -99,7 +123,7 @@ contract UniswapV4Swap is IAlonqSwap, IUnlockCallback {
             current = zeroForOne ? key.currency1 : key.currency0;
         }
         if (current != job.tokenOut) revert BadRoute();
-        if (amount < job.minOut) revert BandExceeded();
+        if (amount < job.minOut) revert GuardExceeded(amount);
 
         // Pay the pool exactly what the first hop used, then take the final output to the recipient.
         POOL_MANAGER.sync(job.tokenIn);

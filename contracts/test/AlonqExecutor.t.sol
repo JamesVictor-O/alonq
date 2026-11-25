@@ -1,178 +1,104 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.29;
 
-import { Vm } from "forge-std/Vm.sol";
 import { AbstractCallback } from "reactive-lib/base/AbstractCallback.sol";
 import { AbstractPayer } from "reactive-lib/base/AbstractPayer.sol";
 import { AlonqExecutor } from "../src/AlonqExecutor.sol";
 import { AlonqVault } from "../src/AlonqVault.sol";
+import { LeaderTrade, SkipReason } from "../src/libraries/AlonqTypes.sol";
 import { Fixture } from "./utils/Fixture.sol";
 
 contract AlonqExecutorTest is Fixture {
-    function _trade(bool isBuy, uint256 amount, uint256 id, uint256 cursor, uint256 planned) internal {
+    function _call(LeaderTrade memory t, uint256 cursor, uint256 count, uint256 planned) internal {
         vm.prank(PROXY);
-        executor.onLeaderTrade(address(rc), leader, address(nvda), isBuy, amount, id, cursor, planned);
+        executor.onLeaderTrade(address(rc), t, cursor, count, planned);
     }
 
     // ================================================================================== auth
 
-    function test_onlyTheCallbackProxyCanCall() public {
-        address stranger = makeAddr("stranger");
+    function test_onlyTheCallbackProxyCanStartATrade() public {
+        LeaderTrade memory t = _trade(address(nvda), true, 1e18, 1);
         vm.prank(stranger);
         vm.expectRevert(abi.encodeWithSelector(AbstractPayer.NotAuthorized.selector, stranger, PROXY));
-        executor.onLeaderTrade(address(rc), leader, address(nvda), true, 1e18, 1, 0, 8);
+        executor.onLeaderTrade(address(rc), t, 0, 10, 10);
     }
 
     function test_onlyTheAlonqReactiveContractIsAccepted() public {
-        address impostor = makeAddr("impostor");
+        LeaderTrade memory t = _trade(address(nvda), true, 1e18, 1);
         vm.prank(PROXY);
         vm.expectRevert(
-            abi.encodeWithSelector(AbstractCallback.CallbackNotAuthorized.selector, impostor, address(rc))
+            abi.encodeWithSelector(AbstractCallback.CallbackNotAuthorized.selector, stranger, address(rc))
         );
-        executor.onLeaderTrade(impostor, leader, address(nvda), true, 1e18, 1, 0, 8);
+        executor.onLeaderTrade(stranger, t, 0, 10, 10);
         vm.prank(PROXY);
         vm.expectRevert(
-            abi.encodeWithSelector(AbstractCallback.CallbackNotAuthorized.selector, impostor, address(rc))
+            abi.encodeWithSelector(AbstractCallback.CallbackNotAuthorized.selector, stranger, address(rc))
         );
-        executor.onCronSweep(impostor, 0);
+        executor.onCronSweep(stranger, 0);
+    }
+
+    function test_checkStopLossOnlyForRealVaults() public {
+        vm.expectRevert(AlonqExecutor.NotAVault.selector);
+        executor.checkStopLoss(stranger);
     }
 
     // ================================================================================== valuation
 
-    function test_buyIsValuedAtTheReferencePrice() public {
+    function test_aBuyIsValuedInUsdAtTheFeedPrice_whateverTheLeaderPaidWith() public {
         _vaults(1);
         vm.expectEmit(address(executor));
-        emit AlonqExecutor.TradeProcessed(1, leader, 0, 1, 2 * NVDA_PRICE);
-        _trade(true, 2e18, 1, 0, 8); // 2 NVDA = $362.80
+        emit AlonqExecutor.TradeProcessed(
+            1, leader, address(nvda), true, 2e18, 2 * NVDA_PRICE, ORIGIN_TX, 0, 1
+        );
+        _call(_trade(address(nvda), true, 2e18, 1), 0, 10, 10); // 2 NVDA = $362.80
     }
 
-    function test_sellIsTheFractionOfTheLeadersPositionSold() public {
+    function test_aSellIsTheFractionOfThePositionFromTheBalanceAfter() public {
         _vaults(1);
-        nvda.mint(leader, 3e18); // left after selling 1: they held 4, sold 25%
+        nvda.mint(leader, 3e18); // what's left after selling 1: they held 4 and sold 25%
         vm.expectEmit(address(executor));
-        emit AlonqExecutor.TradeProcessed(1, leader, 0, 1, 0.25e18);
-        _trade(false, 1e18, 1, 0, 8);
-    }
-
-    function test_fullExitIsOneHundredPercent() public {
-        _vaults(1);
-        vm.expectEmit(address(executor));
-        emit AlonqExecutor.TradeProcessed(1, leader, 0, 1, 1e18);
-        _trade(false, 5e18, 1, 0, 8);
+        emit AlonqExecutor.TradeProcessed(1, leader, address(nvda), false, 1e18, 0.25e18, ORIGIN_TX, 0, 1);
+        _call(_trade(address(nvda), false, 1e18, 1), 0, 10, 10);
     }
 
     // ================================================================================== batches
 
-    function test_aBatchCoversEightFollowersFromTheCursor() public {
-        AlonqVault[] memory v = _vaults(10);
-        _trade(true, 1e18, 1, 8, 16); // second batch: followers 8 and 9
-        assertEq(nvda.balanceOf(address(v[7])), 0);
-        assertGt(nvda.balanceOf(address(v[8])), 0);
-        assertGt(nvda.balanceOf(address(v[9])), 0);
-    }
-
-    function test_onlyTheBatchReachingThePlanAsksForMore() public {
-        _vaults(10);
-        // Planned 8 (one batch) but there are 10 followers: ask for the rest.
-        vm.expectEmit(address(executor));
-        emit AlonqExecutor.BatchPending(1, leader, 8);
-        _trade(true, 1e18, 1, 0, 8);
-
-        // Planned 16 (two parallel batches): the first batch must not also ask.
-        vm.recordLogs();
-        _trade(true, 1e18, 2, 0, 16);
-        bytes32 pending = keccak256("BatchPending(uint256,address,uint256)");
-        assertEq(_count(pending), 0, "no duplicate continuation");
-    }
-
-    function test_oneBrokenVaultDoesNotBlockTheBatch() public {
+    function test_oneFailingVaultDoesntBlockTheOthers() public {
         AlonqVault[] memory v = _vaults(3);
-        vm.etch(address(v[0]), hex"fe"); // vault 0 now always reverts
-        _trade(true, 1e18, 1, 0, 8);
-        assertGt(nvda.balanceOf(address(v[1])), 0);
+        vm.mockCallRevert(address(v[1]), abi.encodeWithSelector(AlonqVault.copy.selector), "boom");
+        vm.expectEmit(true, true, true, false, address(executor));
+        emit AlonqExecutor.CopyFailed(
+            address(v[1]), 1, leader, address(nvda), true, SkipReason.ExecutionFailed, ORIGIN_TX, ""
+        );
+        _call(_trade(address(nvda), true, 2e18, 1), 0, 10, 10);
+        assertGt(nvda.balanceOf(address(v[0])), 0);
+        assertEq(nvda.balanceOf(address(v[1])), 0);
         assertGt(nvda.balanceOf(address(v[2])), 0);
     }
 
-    // ================================================================================== followers
-
-    function test_unfollowSwapsAndPops() public {
-        AlonqVault[] memory v = _vaults(3);
-        vm.prank(v[1].owner());
-        v[1].unfollow();
-        assertEq(executor.followerCount(leader), 2);
-        address[] memory list = executor.followersOf(leader, 0, 10);
-        assertEq(list[0], address(v[0]));
-        assertEq(list[1], address(v[2]));
-        assertEq(executor.leaderOf(address(v[1])), address(0));
-
-        // The moved vault can still unfollow cleanly.
-        vm.prank(v[2].owner());
-        v[2].unfollow();
-        assertEq(executor.followerCount(leader), 1);
-    }
-
-    function test_followerCountIsAnnounced() public {
-        address owner = makeAddr("owner");
-        usdg.mint(owner, 100e6);
-        vm.startPrank(owner);
-        usdg.approve(address(factory), 100e6);
+    function test_batchPendingWhenMoreFollowersThanPlanned() public {
+        _vaults(12);
         vm.expectEmit(address(executor));
-        emit AlonqExecutor.FollowerCountChanged(leader, 1);
-        factory.createVault(leader, _rules(), 100e6);
-        vm.stopPrank();
+        emit AlonqExecutor.BatchPending(1, leader, 10);
+        _call(_trade(address(nvda), true, 1e18, 1), 0, 10, 10);
     }
 
-    function test_onlyVaultsChangeFollowerLists() public {
-        vm.expectRevert(AlonqExecutor.OnlyVault.selector);
-        executor.addFollower(leader);
-        vm.expectRevert(AlonqExecutor.OnlyVault.selector);
-        executor.removeFollower(leader);
-    }
+    // ================================================================================== funding
 
-    function test_onlyTheFactoryRegistersVaults() public {
-        vm.expectRevert(AlonqExecutor.OnlyFactory.selector);
-        executor.registerVault(makeAddr("fake"));
-    }
-
-    function test_factoryIsSetOnce() public {
-        vm.expectRevert(AlonqExecutor.FactoryAlreadySet.selector);
-        executor.setFactory(makeAddr("other"));
-        vm.prank(makeAddr("stranger"));
-        vm.expectRevert(AlonqExecutor.OnlyDeployer.selector);
-        executor.setFactory(makeAddr("other"));
-    }
-
-    // ================================================================================== fees
-
-    function test_deployerCanWithdrawSpareCallbackFees() public {
-        address payable to = payable(makeAddr("treasury"));
-        executor.withdrawFees(to, 0.4 ether);
-        assertEq(to.balance, 0.4 ether);
-        vm.prank(makeAddr("stranger"));
-        vm.expectRevert(AlonqExecutor.OnlyDeployer.selector);
-        executor.withdrawFees(to, 0.1 ether);
-    }
-
-    // ================================================================================== sweeps
-
-    function test_sweepContinuesPastOneBatch() public {
-        _vaults(17);
+    function test_fundingViewsAndEvents() public {
+        vm.deal(address(this), 1 ether);
         vm.expectEmit(address(executor));
-        emit AlonqExecutor.SweepPending(16);
-        vm.prank(PROXY);
-        executor.onCronSweep(address(rc), 0);
-
-        vm.recordLogs();
-        vm.prank(PROXY);
-        executor.onCronSweep(address(rc), 16);
-        assertEq(_count(keccak256("SweepPending(uint256)")), 0);
+        emit AlonqExecutor.Funded(address(this), 0.5 ether, 1.5 ether);
+        (bool ok,) = address(executor).call{ value: 0.5 ether }("");
+        assertTrue(ok);
+        (uint256 balance, uint256 debt) = executor.funding();
+        assertEq(balance, 1.5 ether);
+        assertEq(debt, 0);
     }
 
-    /// @dev Count recorded logs with `topic0` (drains the recorder, so call once per recording).
-    function _count(bytes32 topic0) internal view returns (uint256 n) {
-        Vm.Log[] memory logs = vm.getRecordedLogs();
-        for (uint256 i; i < logs.length; i++) {
-            if (logs[i].topics.length > 0 && logs[i].topics[0] == topic0) n++;
-        }
+    function test_onlyTheDeployerWithdrawsCallbackFees() public {
+        vm.prank(stranger);
+        vm.expectRevert(AlonqExecutor.OnlyDeployer.selector);
+        executor.withdrawFees(payable(stranger), 0.1 ether);
     }
 }

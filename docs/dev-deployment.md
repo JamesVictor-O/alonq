@@ -6,15 +6,16 @@ dev runs on Base Sepolia; the real Uniswap v4 adapter is fork-tested against Rob
 
 | Chain | Contracts |
 |---|---|
-| Base Sepolia (84532) | `TokenRegistry` (mock NVDA and TSLA seeded, active immediately), `LeaderRegistry`, `AlonqExecutor`, `AlonqVaultFactory` + vault implementation; dev mocks: USDG, NVDA, TSLA, two Chainlink-style feeds, `MockVenue` (where the leader trades), `MockSwap` (the vaults' swap adapter) |
-| Reactive Lasna (5318007) | `AlonqReactive`: watches the leader registry, the executor and the leaders' NVDA/TSLA transfers |
+| Base Sepolia (84532) | `TokenRegistry` (mock NVDA and TSLA seeded, active immediately), `AlonqConfig` (fee, sequencer feed, max held age), `EligibilityRegistry`, `LeaderRegistry`, `AlonqExecutor`, `AlonqVaultFactory` + vault implementation; dev mocks: USDG, NVDA, TSLA (with `uiMultiplier`/`balanceOfUI`/`oraclePaused`), two Chainlink-style feeds, a sequencer uptime feed, `MockVenue` (where the leader trades), `MockAdapter` (the vaults' swap adapter, with a settable pool price) |
+| Reactive Lasna (5318007) | `AlonqReactive`: two any-contract `Transfer` subscriptions per followed leader (added on the first follower, removed after the last), plus the executor's events |
 
 All commands run from `contracts/` with `contracts/.env` loaded (`set -a; source .env; set +a`).
 
 ## Cost and funding
 
-Dry-run estimate: about 0.44 lREACT of gas on Lasna plus 1 lREACT funding for `AlonqReactive`, and about
-0.0002 ETH of gas on Base Sepolia plus 0.002 ETH funding for `AlonqExecutor`. Get lREACT from Reactive's
+Dry-run estimate: about 0.23 lREACT of gas on Lasna plus 0.3 lREACT funding for `AlonqReactive` (`REACTIVE_FUNDING`),
+and about 0.0002 ETH of gas on Base Sepolia plus 0.002 ETH funding for `AlonqExecutor`. Check both tanks any
+time with `pnpm check-funding` from the repo root (any debt stops all execution). Get lREACT from Reactive's
 faucet contract on Base Sepolia (1 ETH → 100 lREACT, never more than 5 ETH per transaction):
 
 ```bash
@@ -42,34 +43,42 @@ The reactive contract's address is predicted from the deployer's Lasna nonce; if
 forge script script/DevSetup.s.sol --rpc-url $BASE_SEPOLIA_RPC --broadcast
 ```
 
-The leader lists in `LeaderRegistry`; Reactive sees `LeaderListed` and subscribes to their NVDA and TSLA
-transfers by itself. The follower creates two vaults with $100 each:
+The leader lists in `LeaderRegistry`. The follower signs an eligibility attestation (EIP-712, checked by the
+factory) and creates two vaults with $100 each; the first vault's `FollowerCountChanged` makes Reactive
+subscribe to the leader's transfers.
 
-- **Vault A:** the PRD defaults (copy 10% up to $25, band 1%, 40% per stock, skip when the market is closed).
-- **Vault B:** the same with a 0.5% band.
+- **Vault A:** Balanced (copy 10% up to $25, 1% weekday / 2% off-hours price check, 40% per stock, $5 minimum).
+- **Vault B:** the same with a 0.5% weekday check.
 
-Give Reactive ~10 seconds to process the listing and the follower counts before trading.
+Give Reactive ~10 seconds to process the follower counts before trading.
 
 ## 3. Trade
 
 ```bash
-ACTION=buy  USD=300 forge script script/DevTrade.s.sol --rpc-url $BASE_SEPOLIA_RPC --broadcast  # both vaults copy $25
-ACTION=sell SELL_BPS=5000 forge script script/DevTrade.s.sol --rpc-url $BASE_SEPOLIA_RPC --broadcast  # both sell half
-ACTION=pump PUMP_BPS=80 forge script script/DevTrade.s.sol --rpc-url $BASE_SEPOLIA_RPC --broadcast  # pool 0.8% above the feed
-ACTION=buy  forge script script/DevTrade.s.sol --rpc-url $BASE_SEPOLIA_RPC --broadcast  # A copies, B skips: PriceBand
-ACTION=calm forge script script/DevTrade.s.sol --rpc-url $BASE_SEPOLIA_RPC --broadcast  # pool back on the feed
+T="forge script script/DevTrade.s.sol --rpc-url $BASE_SEPOLIA_RPC --broadcast"
+ACTION=buy USD=300 $T                       # both vaults copy $25 (LIVE)
+ACTION=sell SELL_BPS=5000 $T                # both sell half
+ACTION=pump PUMP_BPS=80 $T; ACTION=buy $T   # A copies, B skips: PRICE_GUARD, 0.79% vs its 0.5%
+ACTION=calm $T                              # pool back on the feed
+ACTION=weekend TOKEN=tsla HOURS=30 $T       # TSLA's feed looks 30 h old: HELD mode, the 2% off-hours check
+ACTION=pump TOKEN=tsla PUMP_BPS=150 $T; ACTION=buy TOKEN=tsla $T   # both copy in HELD mode
+ACTION=pump TOKEN=tsla PUMP_BPS=310 $T; ACTION=buy TOKEN=tsla $T   # both skip: PRICE_GUARD, HELD, ~3% vs 2%
+ACTION=split TOKEN=nvda $T                  # a 2-for-1 split: uiMultiplier x2, feed halves, raw balances unchanged
+ACTION=refresh TOKEN=tsla $T                # mark the feed live again
 ```
 
-Wait at least 3 seconds between leader trades (the cooldown). Mock feeds count as fresh for 7 days;
-`ACTION=refresh` (with `TOKEN=nvda|tsla`) resets that.
+Mock feeds don't tick by themselves: after an hour without `refresh` they're HELD, after 72 hours stale.
 
 ## 4. Check
 
+Each vault logs `Copied(…, feedPrice, guardMode, latencyBlocks, originTx)` or
+`Skipped(…, reason, guardMode, guardBps, deviationBps, originTx)`. Base Sepolia's public RPC only answers log
+queries over **200 blocks or fewer**, so query from the leader's trade block:
+
 ```bash
-D=deployments/dev-base-sepolia-lasna.json
-cast logs --address $(jq -r .reactive $D) "TradeDetected(uint256,address,address,bool,uint256)" \
-  --from-block $(( $(cast block-number --rpc-url $LASNA_RPC) - 500 )) --rpc-url $LASNA_RPC
+V=$(jq -r .vaultA deployments/dev-vaults.json)
+cast logs --address $V --from-block <block> --to-block <block+199> \
+  "Skipped(uint256,address,address,bool,uint8,uint8,uint256,uint256,bytes32)" --rpc-url $BASE_SEPOLIA_RPC
 ```
 
-Each vault logs `CopyExecuted` or `CopySkipped(reason)`. Base Sepolia's public RPC only answers log queries
-over **200 blocks or fewer**, so query from the leader's trade block (`--from-block <block> --to-block <block+199>`).
+Plain transfers by the leader are logged on Lasna as `AlonqReactive.TransferIgnored`.

@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.29;
 
-/// @notice A follower's copy rules. Amounts in USDG units, ratios in basis points (10_000 = 100%).
-/// @dev Shown in the app as sentences, e.g. "Copy 10% of each trade, up to $25."
+/// @notice A follower's copy rules. USD amounts are in USDG units (6 decimals); ratios in basis points.
+/// @dev Shown in the app as sentences, e.g. "Copy 10% of each trade, up to $25 per trade."
 struct Rules {
-    uint16 copyBps; // share of the leader's trade notional to copy (1000 = 10%)
-    uint128 maxPerTrade; // USDG cap per copied buy
-    uint16 bandBps; // max deviation from the Chainlink reference price (100 = 1%)
-    uint16 maxTokenBps; // max share of vault value held in one token (4000 = 40%)
-    uint128 stopFloor; // stop-loss floor in USDG value; 0 = off
-    uint8 closedMode; // 0 = skip while the market is closed, 1 = follow with closedBandBps
-    uint16 closedBandBps; // band used while the market is closed (closedMode 1); must be <= bandBps
+    uint16 copyBps; // share of the leader's trade, valued in USD at the feed price (1000 = 10%)
+    uint16 maxPerStockBps; // most of the vault's value in one stock (4000 = 40%)
+    uint16 weekdayGuardBps; // price guard while the feed is live (100 = 1%)
+    uint16 offHoursGuardBps; // price guard against a held (weekend / overnight) price (200 = 2%)
+    bool followSells; // copy the leader's sells (the same share of the position)
+    uint128 maxPerTradeUsd; // most USDG spent on one copied buy
+    uint128 stopLossFloorUsd; // sell everything and stop below this vault value; 0 = off
+    uint128 minTradeUsd; // smaller copies are skipped (default $5)
 }
 
-/// @notice Whether a vault copies the leader.
-/// Active: copies buys and sells. SellsOnly: stops new buys but still exits when the leader exits,
-/// so the follower is never stuck holding something the leader sold. Paused: copies nothing.
+/// @notice Active copies buys and sells. SellsOnly ("paused" in the app) stops new buys but still follows
+/// the leader out of positions. Paused copies nothing. The stop-loss applies in every mode.
 enum Mode {
     Active,
     SellsOnly,
@@ -27,32 +27,56 @@ enum Outcome {
     Skipped
 }
 
-/// @notice Every reason a copy can be refused. Shown in plain words in the app's copy log.
+/// @notice How the price guard was chosen. LIVE: the feed updated within its live staleness (market open).
+/// HELD: older than that but within maxHeldAge (weekends, overnight): compared to the last real price.
+enum GuardMode {
+    Live,
+    Held
+}
+
+/// @notice Every reason a copy can be refused, shown in plain words in the app's activity list.
 enum SkipReason {
     None,
-    Paused, // the vault's mode doesn't copy this side of the trade
+    Paused, // the vault's mode doesn't copy this side
+    TooSmall, // the follower's share of the trade is under minTradeUsd
+    PerTradeCap, // the per-trade cap brought the copy under minTradeUsd
+    StockLimit, // the per-stock limit left less than minTradeUsd of room
+    NoCash, // not enough USDG for minTradeUsd (plus the fee)
+    PriceGuard, // the pool was further from the feed price than the guard allows
+    StalePrice, // the feed is older than maxHeldAge
+    SequencerDown, // the L2 sequencer is down or inside its grace period
+    CorporateAction, // the issuer paused the oracle (split, dividend)
+    NotHeld, // a sell for a token the vault doesn't own
+    ExecutionFailed, // the vault call failed (reported by the executor) or the swap failed for another reason
     Stopped, // the stop-loss fired; the vault no longer copies
-    TokenNotListed, // not on the official Stock Token list (or deactivated)
-    MarketClosed, // the reference price is stale or paused and the follower's rule is "skip"
-    PriceBand, // the pool was further from the reference price than the follower allows
-    Exposure, // the buy would push one stock above the follower's per-stock limit
-    TooSmall, // the copy would be smaller than the minimum trade
-    NoBalance, // nothing to spend (buys) or nothing held (sells)
-    Cooldown, // reserved: the leader traded again within the cooldown (filtered on Reactive)
-    SwapFailed // the swap reverted for a reason other than the price band
+    NotListed, // not on the official Stock Token list
+    BadPrice, // the feed answered <= 0 or never updated
+    SellsOff // the follower doesn't copy sells
 }
 
 library RulesLib {
     uint16 internal constant BPS = 10_000;
-    uint16 internal constant MAX_BAND_BPS = 500; // 5%: wider than this isn't a price check
+    /// @notice Hard cap on any price guard: wider than 5% isn't a price check.
+    uint16 internal constant MAX_GUARD_BPS = 500;
 
     error InvalidRules();
 
     function validate(Rules memory r) internal pure {
         if (
-            r.copyBps == 0 || r.copyBps > BPS || r.maxPerTrade == 0 || r.bandBps == 0
-                || r.bandBps > MAX_BAND_BPS || r.maxTokenBps == 0 || r.maxTokenBps > BPS || r.closedMode > 1
-                || r.closedBandBps > r.bandBps || (r.closedMode == 1 && r.closedBandBps == 0)
+            r.copyBps == 0 || r.copyBps > BPS || r.maxPerStockBps == 0 || r.maxPerStockBps > BPS
+                || r.weekdayGuardBps == 0 || r.weekdayGuardBps > MAX_GUARD_BPS || r.offHoursGuardBps == 0
+                || r.offHoursGuardBps > MAX_GUARD_BPS || r.minTradeUsd == 0 || r.maxPerTradeUsd == 0
         ) revert InvalidRules();
     }
+}
+
+/// @notice One leader trade as Reactive Network reported it, passed through the executor to every vault.
+struct LeaderTrade {
+    uint256 tradeId; // AlonqReactive's counter
+    address leader;
+    address token;
+    bool isBuy;
+    uint256 amount; // raw token units the leader received (buy) or sent (sell)
+    bytes32 originTx; // the leader's transaction
+    uint256 originBlock;
 }

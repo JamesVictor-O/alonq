@@ -1,6 +1,7 @@
 {
   "name": "alonq",
   "private": true,
+  "type": "module",
   "description": "Keyless copy trading for tokenized stocks on Robinhood Chain, powered by Reactive Network.",
   "packageManager": "pnpm@10.28.0",
   "engines": {
@@ -14,6 +15,8 @@
     "test": "pnpm --filter web test && pnpm --filter indexer test",
     "contracts:build": "cd contracts && forge build",
     "contracts:test": "cd contracts && forge test -vvv",
-    "indexer": "pnpm --filter indexer dev"
+    "indexer": "pnpm --filter indexer dev",
+    "check-funding": "node scripts/check-reactive-funding.ts",
+    "check-feeds": "node scripts/check-feeds.ts"
   }
 }

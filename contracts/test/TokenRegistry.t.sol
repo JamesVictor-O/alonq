@@ -24,14 +24,14 @@ contract TokenRegistryTest is Test {
     }
 
     function _listNvda() internal {
-        reg.propose(address(nvda), feed, 15 minutes, hex"01", hex"02");
+        reg.propose(address(nvda), feed, 0);
         vm.warp(block.timestamp + 48 hours);
         feed.set(181.4e8);
         reg.activate(address(nvda));
     }
 
     function test_activationWaitsOutTheTimelock() public {
-        reg.propose(address(nvda), feed, 15 minutes, "", "");
+        reg.propose(address(nvda), feed, 0);
         vm.expectRevert(TokenRegistry.NotReady.selector);
         reg.activate(address(nvda));
         vm.warp(block.timestamp + 48 hours - 1);
@@ -44,7 +44,7 @@ contract TokenRegistryTest is Test {
 
     function test_seededTokensAreActiveFromDeployment() public {
         TokenRegistry.Seed[] memory seeds = new TokenRegistry.Seed[](1);
-        seeds[0] = TokenRegistry.Seed(address(nvda), feed, 15 minutes, hex"01", hex"02");
+        seeds[0] = TokenRegistry.Seed(address(nvda), feed, 30 minutes);
         TokenRegistry seeded = new TokenRegistry(address(this), IERC20Metadata(address(usdg)), seeds);
         assertTrue(seeded.isActive(address(nvda)));
         assertEq(seeded.quote(address(nvda)).price, 181.4e6);
@@ -68,23 +68,37 @@ contract TokenRegistryTest is Test {
         _listNvda();
         TokenRegistry.Quote memory q = reg.quote(address(nvda));
         assertEq(q.price, 181.4e6, "8-decimal feed -> 6-decimal USDG");
-        assertTrue(q.fresh);
+        assertEq(q.updatedAt, block.timestamp);
+        assertEq(q.liveStaleness, 1 hours, "the default");
         assertTrue(q.active);
         assertEq(q.decimals, 18);
     }
 
-    function test_stalePriceIsNotFresh() public {
+    function test_anOldPriceIsStillReported_theVaultDecidesLiveHeldOrStale() public {
         _listNvda();
-        vm.warp(block.timestamp + 15 minutes + 1);
+        vm.warp(block.timestamp + 3 days);
         TokenRegistry.Quote memory q = reg.quote(address(nvda));
-        assertFalse(q.fresh, "market closed");
-        assertEq(q.price, 181.4e6, "last price still reported for valuation");
+        assertEq(q.price, 181.4e6);
+        assertEq(q.updatedAt, block.timestamp - 3 days);
     }
 
-    function test_pausedOracleIsNotFresh() public {
+    function test_feedDecimalsAreReadNotAssumed() public {
+        MockFeed eighteen = new MockFeed(18, 181.4e18);
+        TokenRegistry.Seed[] memory seeds = new TokenRegistry.Seed[](1);
+        seeds[0] = TokenRegistry.Seed(address(nvda), eighteen, 0);
+        TokenRegistry r = new TokenRegistry(address(this), IERC20Metadata(address(usdg)), seeds);
+        assertEq(r.quote(address(nvda)).price, 181.4e6);
+    }
+
+    function test_pausedOracleIsReported() public {
         _listNvda();
         nvda.setOraclePaused(true);
-        assertFalse(reg.quote(address(nvda)).fresh);
+        assertTrue(reg.quote(address(nvda)).oraclePaused);
+    }
+
+    function test_liveStalenessIsCapped() public {
+        vm.expectRevert(TokenRegistry.InvalidToken.selector);
+        reg.propose(address(nvda), feed, 2 days);
     }
 
     function test_badAnswersGiveNoPrice() public {
@@ -103,19 +117,11 @@ contract TokenRegistryTest is Test {
         assertFalse(q.active);
     }
 
-    function test_routesAreStored() public {
-        _listNvda();
-        (bytes memory buy, bytes memory sell) = reg.routes(address(nvda));
-        assertEq(buy, hex"01");
-        assertEq(sell, hex"02");
-        assertEq(reg.allTokens().length, 1);
-    }
-
     function test_onlyOwnerChangesTheList() public {
         address stranger = makeAddr("stranger");
         vm.startPrank(stranger);
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, stranger));
-        reg.propose(address(nvda), feed, 15 minutes, "", "");
+        reg.propose(address(nvda), feed, 0);
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, stranger));
         reg.deactivate(address(nvda));
         vm.stopPrank();
