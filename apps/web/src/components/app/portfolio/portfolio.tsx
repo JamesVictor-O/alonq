@@ -9,7 +9,7 @@ import { Mark } from "@/components/brand/logo";
 import { fmtUsd, shortAddr } from "@/lib/format";
 import { totals, useVaults, type VaultView } from "../use-vaults";
 import { StatCard } from "../stat-card";
-import { LeaderTile, vaultStatus } from "../vault-status";
+import { LeaderTile, StatusLabel } from "../vault-status";
 
 /** Bar and legend colors in allocation order; past these, the rest share "Other". Cash is always its own. */
 const SWATCHES = ["bg-forest", "bg-volt", "bg-lilac", "bg-butter", "bg-forest-soft"];
@@ -68,7 +68,7 @@ export function Portfolio() {
           <p className="m-0 mb-8 max-w-[46ch] text-[15px] leading-relaxed text-muted">
             Your portfolio fills in as your vaults copy trades. Follow a trader to get started.
           </p>
-          <Link href="/app/follow" className="flex h-12 items-center gap-2 rounded-full bg-forest px-6 text-[15px] font-semibold text-volt">
+          <Link href="/traders" className="flex h-12 items-center gap-2 rounded-full bg-forest px-6 text-[15px] font-semibold text-volt">
             Follow a trader
           </Link>
         </section>
@@ -177,16 +177,15 @@ function Body({ vaults }: { vaults: VaultView[] }) {
           {live.map((v) => {
             const pnl = v.value - v.netDeposits;
             const pct = share(pnl < 0n ? -pnl : pnl, v.netDeposits);
-            const status = vaultStatus(v);
             return (
               <li key={v.address} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-hairline py-4 first:border-t-0 first:pt-0">
                 <LeaderTile vault={v} className="size-10 rounded-xl text-[15px]" />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <Link href={`/traders/${v.leader}`} className="truncate font-semibold hover:underline hover:underline-offset-4">
+                    <Link href={`/vaults/${v.address}`} className="truncate font-semibold hover:underline hover:underline-offset-4">
                       {v.leaderName || shortAddr(v.leader)}
                     </Link>
-                    <span className={twMerge("rounded-full px-2 py-0.5 text-[11.5px] font-medium", status.cls)}>{status.label}</span>
+                    <StatusLabel vault={v} />
                   </div>
                   <p className="m-0 mt-0.5 text-[13px] text-muted">
                     {fmtUsd(v.netDeposits)} deposited · {pctText(share(v.value, whole))} of portfolio

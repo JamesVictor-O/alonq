@@ -546,7 +546,7 @@ function Recap() {
         ))}
       </Reveal>
       <div className="mt-14 flex flex-wrap items-center gap-3">
-        <Link href="/app/follow" className={primaryPill}>
+        <Link href="/traders" className={primaryPill}>
           Follow a trader <PillArrow />
         </Link>
         <Link href="/traders" className="inline-flex h-12 items-center rounded-full border-[1.5px] border-forest px-[22px] text-[15px] font-semibold">

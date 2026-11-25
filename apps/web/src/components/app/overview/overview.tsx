@@ -11,7 +11,7 @@ import { StatCard } from "../stat-card";
 
 export function Overview() {
   const { address } = useAccount();
-  const { data, isLoading, refetch } = useVaults(address);
+  const { data, isLoading } = useVaults(address);
   const t = totals(data);
   const leaders = new Set(data?.map((v) => v.leader.toLowerCase())).size;
 
@@ -22,8 +22,8 @@ export function Overview() {
           <h1 className="m-0 text-[30px] font-semibold tracking-[-0.015em]">Overview</h1>
           <p className="m-0 mt-1 text-[15px] text-muted">Your vaults and what they hold, live from the chain.</p>
         </div>
-        <Link href="/app/follow" className="flex h-12 items-center gap-2 rounded-2xl bg-forest px-5 text-[15px] font-semibold text-volt">
-          <Plus size={18} strokeWidth={2} /> Follow a trader
+        <Link href="/traders" className="flex h-12 items-center gap-2 rounded-2xl bg-forest px-5 text-[15px] font-semibold text-volt">
+          <Plus size={18} strokeWidth={2} /> Copy a trader
         </Link>
       </div>
 
@@ -37,9 +37,29 @@ export function Overview() {
             Pick a trader, set how much and your rules, and your own vault copies their Stock Token trades in about a
             second. You can withdraw everything at any time.
           </p>
-          <Link href="/app/follow" className="flex h-12 items-center gap-2 rounded-full bg-forest px-6 text-[15px] font-semibold text-volt">
-            Follow a trader
+          <Link href="/traders" className="flex h-12 items-center gap-2 rounded-full bg-forest px-6 text-[15px] font-semibold text-volt">
+            Find a trader
           </Link>
+          <form action="/traders/go" method="get" className="mt-6 flex w-full max-w-[440px] flex-col gap-2 text-left">
+            <label htmlFor="paste-leader" className="text-[13.5px] text-muted">
+              Or paste a trader&apos;s address to copy them
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="paste-leader"
+                name="q"
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="0x…, name.eth or @handle"
+                className="h-11 min-w-0 flex-1 rounded-2xl border-2 border-hairline bg-card px-4 text-[14.5px] outline-none focus:border-forest"
+              />
+              <input type="hidden" name="copy" value="1" />
+              <button type="submit" className="h-11 rounded-2xl border-2 border-forest px-4 text-[14.5px] font-semibold">
+                Open
+              </button>
+            </div>
+          </form>
         </section>
       )}
 
@@ -60,7 +80,7 @@ export function Overview() {
           <h2 className="m-0 mb-4 text-[22px] font-semibold">Vaults</h2>
           <div className="flex flex-col gap-5">
             {data.map((v) => (
-              <VaultCard key={v.address} vault={v} onChanged={refetch} />
+              <VaultCard key={v.address} vault={v} />
             ))}
           </div>
         </>

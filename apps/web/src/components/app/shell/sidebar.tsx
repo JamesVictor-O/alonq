@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useAccount, useDisconnect } from "wagmi";
-import { BookOpen, LayoutGrid, LogOut, PieChart, Radio, ScrollText, UserPlus, Users, type LucideIcon } from "lucide-react";
+import { BookOpen, LayoutGrid, LogOut, PieChart, Radio, ScrollText, Users, type LucideIcon } from "lucide-react";
 import { twMerge } from "tailwind-merge";
 import { Lockup } from "@/components/brand/logo";
 import { isDev } from "@/config/chains";
@@ -15,16 +15,16 @@ type Item = { href: string; label: string; icon: LucideIcon; soon?: boolean };
 const main: Item[] = [
   { href: "/app", label: "Overview", icon: LayoutGrid },
   { href: "/app/portfolio", label: "Portfolio", icon: PieChart },
-  { href: "/app/follow", label: "Follow a trader", icon: UserPlus },
   { href: "/traders", label: "Find traders", icon: Users },
-  { href: "/app/activity", label: "Copy log", icon: ScrollText, soon: true },
+  { href: "/activity", label: "Activity", icon: ScrollText },
   { href: "/app/studio", label: "Leader studio", icon: Radio, soon: true },
 ];
 
-/** Overview only on /app itself; sections on their sub-pages too (stock boards belong to Find traders). */
+/** Overview only on /app itself; sections on their sub-pages too (stock boards belong to Find traders, vaults to Portfolio). */
 function isActive(href: string, path: string) {
   if (href === "/app") return path === "/app";
   if (href === "/traders") return path.startsWith("/traders") || path.startsWith("/stocks");
+  if (href === "/app/portfolio") return path.startsWith(href) || path.startsWith("/vaults");
   return path.startsWith(href);
 }
 

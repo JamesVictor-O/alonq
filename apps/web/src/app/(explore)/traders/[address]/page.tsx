@@ -12,7 +12,9 @@ import { CountUp } from "@/components/traders/count-up";
 import { EquityChart } from "@/components/traders/equity-chart";
 import { CopyAddress } from "@/components/traders/copy-address";
 import { ClaimWallet } from "@/components/traders/claim-wallet";
-import { copyHref } from "@/components/traders/rows";
+import { CopyEntry } from "@/components/copy/copy-entry";
+import type { LeaderSummary } from "@/components/copy/copy-panel";
+import { medianUsd } from "@/lib/copy/rules";
 import type { SearchParams } from "@/components/traders/params";
 import { getTraderSource } from "@/lib/traders";
 import { walletName } from "@/lib/traders/names";
@@ -93,11 +95,7 @@ async function Profile({ params, searchParams }: Props) {
           </div>
         </div>
         <div className="flex flex-col items-start gap-3 xl:items-end">
-          {t.flags.length === 0 && indexed && (
-            <Link href={copyHref(address)} className="inline-flex h-12 items-center rounded-2xl bg-forest px-6 text-[15px] font-semibold text-volt">
-              Copy this trader
-            </Link>
-          )}
+          {t.flags.length === 0 && <CopyEntry leader={await leaderSummary(profile, address, period)} />}
           <ClaimWallet address={address} claimed={t.claimed} />
         </div>
       </header>
@@ -147,6 +145,22 @@ async function Profile({ params, searchParams }: Props) {
   );
 }
 
+/** What the copy panel shows about this trader: its header numbers and the median trade for live examples. */
+async function leaderSummary(profile: TraderProfile, address: Address, period: Period): Promise<LeaderSummary> {
+  const { trader: t, indexed } = profile;
+  const copied30d = period === "30d" ? t.stats.copiedPnlPct : (await (await getTraderSource()).get(address, "30d")).trader.stats.copiedPnlPct;
+  return {
+    address,
+    name: t.name,
+    handle: t.handle,
+    copyFit: indexed ? t.copyFit : null,
+    copiedPnlPct30d: indexed ? copied30d : null,
+    riskNotes: indexed ? riskNotes(t.stats, profile.holdings, profile.trades.length).length : 0,
+    medianTradeUsd: medianUsd(profile.trades.map((tr) => tr.usd)),
+    topTicker: t.stats.topTickers[0] ?? null,
+  };
+}
+
 function Meta({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-baseline gap-2">
@@ -179,9 +193,10 @@ function KeyNumbers({ profile }: { profile: TraderProfile }) {
   const big = "tabular-nums text-[24px] font-semibold leading-none tracking-[-0.01em]";
   return (
     <section aria-label={`Key numbers, ${PERIOD_WORDS[s.period]}`} className="grid grid-cols-2 gap-4 sm:grid-cols-4 2xl:grid-cols-7">
-      <div className={twMerge(cell, "col-span-2 bg-volt/70 2xl:col-span-1")}>
+      {/* Volt says "good": only from 70. Below that, the plain card with the score in forest. */}
+      <div className={twMerge(cell, "col-span-2 2xl:col-span-1", t.copyFit >= 70 ? "bg-volt/70" : "border-2 border-forest")}>
         <span className={label}>Copy fit</span>
-        <CountUp value={t.copyFit} className={big} />
+        <CountUp value={t.copyFit} className={twMerge(big, "text-forest")} />
       </div>
       <div className={cell}>
         <span className={label}>PnL</span>

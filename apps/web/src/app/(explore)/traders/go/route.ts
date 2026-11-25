@@ -9,7 +9,9 @@ import { resolveEns } from "@/lib/traders/ens";
  */
 export async function GET(req: NextRequest) {
   const q = req.nextUrl.searchParams.get("q")?.trim() ?? "";
-  const go = (path: string) => NextResponse.redirect(new URL(path, req.url), 303);
+  // copy=1 (e.g. Overview's "paste an address to copy"): open the profile with the copy panel up.
+  const copy = req.nextUrl.searchParams.get("copy") === "1";
+  const go = (path: string) => NextResponse.redirect(new URL(copy && path.startsWith("/traders/0x") ? `${path}?copy=1` : path, req.url), 303);
   if (!q) return go("/traders");
   if (isAddress(q, { strict: false })) return go(`/traders/${getAddress(q)}`);
   if (/^[^\s@]+\.[a-z]{2,}$/i.test(q)) {
