@@ -33,14 +33,3 @@ export const alonq = {
   leaderRegistry: env(process.env.NEXT_PUBLIC_LEADER_REGISTRY, isDev ? dev.leaderRegistry : ZERO),
   usdg: env(process.env.NEXT_PUBLIC_USDG, isDev ? dev.usdg : external.robinhoodUsdg),
 };
-
-/**
- * Leaders shown in the follow flow until the indexer (Phase 4) can list everyone in LeaderRegistry.
- * Comma-separated in NEXT_PUBLIC_FEATURED_LEADERS; dev defaults to the dev leader. `?leader=0x…` adds one.
- */
-export const featuredLeaders: Address[] = (
-  process.env.NEXT_PUBLIC_FEATURED_LEADERS ?? (isDev ? "0xc91E9c4Bb87DA53623BAfF446cbbBB9b818fD6aC" : "")
-)
-  .split(",")
-  .map((a) => a.trim())
-  .filter(Boolean) as Address[];

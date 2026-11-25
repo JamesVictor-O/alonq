@@ -14,7 +14,36 @@ const rulesTuple = {
   ],
 } as const;
 
+
+/** Custom errors the vault, factory and executor can revert with (and OpenZeppelin's ERC-20 ones), so
+ * viem can name them and the app can explain them. */
+const errors = [
+  { type: "error", name: "InvalidRules", inputs: [] },
+  { type: "error", name: "NotOwner", inputs: [] },
+  { type: "error", name: "NotExecutor", inputs: [] },
+  { type: "error", name: "NotFactory", inputs: [] },
+  { type: "error", name: "AlreadyInitialized", inputs: [] },
+  { type: "error", name: "LeaderNotListed", inputs: [] },
+  { type: "error", name: "AlreadyFollowing", inputs: [] },
+  { type: "error", name: "NotFollowing", inputs: [] },
+  { type: "error", name: "OnlyFactory", inputs: [] },
+  { type: "error", name: "OnlyVault", inputs: [] },
+  {
+    type: "error",
+    name: "ERC20InsufficientBalance",
+    inputs: [{ name: "sender", type: "address" }, { name: "balance", type: "uint256" }, { name: "needed", type: "uint256" }],
+  },
+  {
+    type: "error",
+    name: "ERC20InsufficientAllowance",
+    inputs: [{ name: "spender", type: "address" }, { name: "allowance", type: "uint256" }, { name: "needed", type: "uint256" }],
+  },
+  { type: "error", name: "SafeERC20FailedOperation", inputs: [{ name: "token", type: "address" }] },
+] as const;
+
 export const factoryAbi = [
+  ...errors,
+  { type: "function", name: "IMPLEMENTATION", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
   {
     type: "function",
     name: "createVault",
@@ -108,6 +137,11 @@ export const usdgAbi = [
 ] as const;
 
 export const vaultAbi = [
+  ...errors,
+  { type: "function", name: "owner", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
+  { type: "function", name: "MIN_TRADE", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] },
+  { type: "function", name: "deposit", stateMutability: "nonpayable", inputs: [{ name: "amount", type: "uint256" }], outputs: [] },
+  { type: "function", name: "setRules", stateMutability: "nonpayable", inputs: [rulesTuple], outputs: [] },
   { type: "function", name: "leader", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
   { type: "function", name: "mode", stateMutability: "view", inputs: [], outputs: [{ type: "uint8" }] },
   { type: "function", name: "stopped", stateMutability: "view", inputs: [], outputs: [{ type: "bool" }] },
@@ -142,4 +176,8 @@ export const tokenRegistryAbi = [
 export const erc20Abi = [
   { type: "function", name: "balanceOf", stateMutability: "view", inputs: [{ name: "a", type: "address" }], outputs: [{ type: "uint256" }] },
   { type: "function", name: "symbol", stateMutability: "view", inputs: [], outputs: [{ type: "string" }] },
+] as const;
+
+export const executorAbi = [
+  { type: "function", name: "leaderOf", stateMutability: "view", inputs: [{ name: "vault", type: "address" }], outputs: [{ type: "address" }] },
 ] as const;

@@ -60,3 +60,61 @@ export const untrackedPool = onchainTable("untracked_pool", (t) => ({
   hooks: t.hex().notNull(),
   block: t.bigint().notNull(),
 }));
+
+// ------------------------------------------------------------------------------------------- vaults
+
+/** An ALONQ vault, from the factory's VaultCreated. */
+export const vault = onchainTable(
+  "vault",
+  (t) => ({
+    address: t.hex().primaryKey(),
+    owner: t.hex().notNull(),
+    leader: t.hex().notNull(),
+    deposit: t.bigint().notNull(),
+    createdAt: t.integer().notNull(),
+    block: t.bigint().notNull(),
+    tx: t.hex().notNull(),
+  }),
+  (t) => ({ ownerIdx: index().on(t.owner) }),
+);
+
+/**
+ * A vault's copy log: a copy, a skip with its reason, the stop-loss firing, or the vault closing. Sales
+ * with trade ID 0 (the stop-loss or close selling everything) are folded into their stop/closed row.
+ */
+export const vaultActivity = onchainTable(
+  "vault_activity",
+  (t) => ({
+    id: t.text().primaryKey(), // `${tx}-${logIndex}`
+    vault: t.hex().notNull(),
+    kind: t.text().notNull(), // copied | skipped | stop | closed
+    tradeId: t.bigint(),
+    isBuy: t.boolean(),
+    token: t.hex(),
+    usdg: t.bigint(),
+    tokens: t.bigint(),
+    reason: t.integer(),
+    floor: t.bigint(),
+    time: t.integer().notNull(),
+    block: t.bigint().notNull(),
+    logIndex: t.integer().notNull(),
+    tx: t.hex().notNull(),
+  }),
+  (t) => ({ vaultIdx: index().on(t.vault), tradeIdx: index().on(t.tradeId) }),
+);
+
+/** The leader's side of a copied trade (AlonqExecutor.TradeProcessed, first batch). */
+export const leaderTrade = onchainTable("leader_trade", (t) => ({
+  tradeId: t.bigint().primaryKey(),
+  leader: t.hex().notNull(),
+  /** USDG notional for a buy; the fraction sold (1e18 = 100%) for a sell. */
+  valueOrFraction: t.bigint().notNull(),
+  time: t.integer().notNull(),
+}));
+
+/** Symbol and decimals of each token a vault touched. */
+export const vaultToken = onchainTable("vault_token", (t) => ({
+  address: t.hex().primaryKey(),
+  symbol: t.text().notNull(),
+  decimals: t.integer().notNull(),
+}));

@@ -34,5 +34,6 @@ export const toRow = (t: Trader): BoardRow => ({
   topTickers: t.stats.topTickers,
 });
 
-export const copyHref = (address: string) => `/app/follow?leader=${address}`;
+/** The trader's profile with the copy setup panel open. */
+export const copyHref = (address: string) => `/traders/${address}?copy=1`;
 export const profileHref = (address: string, period?: string) => `/traders/${address}${period && period !== "30d" ? `?period=${period}` : ""}`;

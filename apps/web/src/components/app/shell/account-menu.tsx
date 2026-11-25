@@ -59,11 +59,10 @@ export function AccountMenu({ network = true }: { network?: boolean }) {
         onClick={() => (wrong ? switchChain({ chainId: target.id }) : setOpen((o) => !o))}
         title={wrong ? `Switch to ${target.name}` : undefined}
         className={twMerge(
-          "hidden items-center gap-2 rounded-full px-3 py-1.5 text-[13px] font-medium md:flex",
+          "hidden items-center rounded-full px-3 py-1.5 text-[13px] font-medium md:flex",
           wrong ? "bg-persimmon/15 text-persimmon-ink hover:bg-persimmon/25" : "bg-canvas",
         )}
       >
-        <span className={twMerge("size-2 rounded-full", wrong ? "bg-persimmon" : "bg-up")} />
         {wrong ? (isPending ? "Check your wallet…" : "Wrong network · Switch") : target.name}
       </button>
       )}
@@ -95,8 +94,7 @@ export function AccountMenu({ network = true }: { network?: boolean }) {
           <div className="px-3 pb-3 pt-2">
             <p className="m-0 text-[12.5px] text-muted">Connected wallet</p>
             <p className="num m-0 mt-1 break-all text-[13.5px]">{address}</p>
-            <p className={twMerge("m-0 mt-2 flex items-center gap-2 text-[13px]", wrong ? "text-persimmon-ink" : "text-muted")}>
-              <span className={twMerge("size-2 rounded-full", wrong ? "bg-persimmon" : "bg-up")} />
+            <p className={twMerge("m-0 mt-2 text-[13px]", wrong ? "text-persimmon-ink" : "text-muted")}>
               {wrong ? `On another network. ALONQ runs on ${target.name}.` : `On ${target.name}`}
             </p>
           </div>

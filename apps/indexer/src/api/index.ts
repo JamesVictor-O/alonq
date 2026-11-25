@@ -7,6 +7,7 @@ import { PERIODS, type Period, type Style } from "../../../web/src/lib/traders/t
 import { SORTS, type SortKey } from "../../../web/src/lib/traders/source";
 import { snapshot, untracked } from "./dataset";
 import { lookupEns } from "./ens";
+import { vaultActivityFor } from "./vaults";
 import { markets } from "../../lib/markets";
 
 /**
@@ -97,6 +98,17 @@ app.get("/markets/health", async (c) => {
     untrackedPools: pools.map((p) => ({ ...p, block: p.block.toString() })),
     hint: pools.length ? "Run `pnpm --filter indexer sync-markets` to start indexing these pools." : undefined,
   });
+});
+
+/** Copy activity for some vaults: ?addresses=0x…,0x… (at most 50). */
+app.get("/vaults/activity", async (c) => {
+  const list = (c.req.query("addresses") ?? "")
+    .split(",")
+    .map((a) => a.trim())
+    .filter((a) => isAddress(a, { strict: false }))
+    .slice(0, 50)
+    .map((a) => a.toLowerCase() as `0x${string}`);
+  return c.json(await vaultActivityFor(list));
 });
 
 export default app;

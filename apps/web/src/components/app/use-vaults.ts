@@ -5,7 +5,7 @@ import type { Address } from "viem";
 import { appChains } from "@/config/chains";
 import { alonq } from "@/config/contracts";
 import { erc20Abi, factoryAbi, leaderRegistryAbi, tokenRegistryAbi, usdgAbi, vaultAbi } from "@/config/abis";
-import type { Rules } from "./start/rules-form";
+import type { Rules } from "@/lib/copy/rules";
 
 /** Reads always go to the app's chain, so the dashboard works while the wallet sits on another network. */
 export const chainId = appChains[0].id;
@@ -13,6 +13,7 @@ export const chainId = appChains[0].id;
 export type Position = { token: Address; symbol: string; amount: bigint; decimals: number; price: bigint; value: bigint; fresh: boolean };
 export type VaultView = {
   address: Address;
+  owner: Address;
   leader: Address;
   leaderName: string;
   leaderHandle: string;
@@ -25,7 +26,7 @@ export type VaultView = {
   positions: Position[];
 };
 
-const FIELDS = ["leader", "mode", "stopped", "netDeposits", "vaultValue", "positions", "rules"] as const;
+const FIELDS = ["leader", "mode", "stopped", "netDeposits", "vaultValue", "positions", "rules", "owner"] as const;
 
 /** Every vault the owner has, with leader names and priced positions. Three batched rounds of reads. */
 export function useVaults(owner: Address | undefined) {
@@ -37,7 +38,26 @@ export function useVaults(owner: Address | undefined) {
     args: owner ? [owner] : undefined,
     query: { enabled: !!owner },
   });
-  const vaults = list.data ?? [];
+  const views = useVaultViews(list.data, list.isSuccess);
+  return {
+    ...views,
+    isLoading: views.isLoading || list.isLoading,
+    refetch: async () => {
+      await list.refetch();
+      await views.refetch();
+    },
+  };
+}
+
+/** One vault by address (anyone's; the page checks ownership before offering actions). */
+export function useVault(address: Address | undefined) {
+  const views = useVaultViews(address ? [address] : undefined, !!address);
+  return { ...views, data: views.data?.[0] ?? (views.data ? null : undefined) };
+}
+
+/** Reads a list of vaults: their fields, leader names and priced positions. */
+function useVaultViews(list: readonly Address[] | undefined, listed: boolean) {
+  const vaults = list ?? [];
 
   const base = useReadContracts({
     contracts: vaults.flatMap((v) => [
@@ -98,20 +118,20 @@ export function useVaults(owner: Address | undefined) {
             netDeposits: (r[3] as bigint | undefined) ?? 0n,
             value: (r[4] as bigint | undefined) ?? 0n,
             rules: r[6] as Rules,
-            cash: (r[7] as bigint | undefined) ?? 0n,
+            owner: r[7] as Address,
+            cash: (r[8] as bigint | undefined) ?? 0n,
             positions,
           };
         })
-      : vaults.length === 0 && list.isSuccess
+      : vaults.length === 0 && listed
         ? []
         : undefined;
 
   const refetch = async () => {
-    await list.refetch();
     await base.refetch();
     await detail.refetch();
   };
-  return { data, isLoading: !data && (list.isLoading || base.isLoading || detail.isLoading), refetch };
+  return { data, isLoading: !data && (base.isLoading || detail.isLoading), refetch };
 }
 
 /** Totals across vaults: value, net deposits, profit and its percentage. */
