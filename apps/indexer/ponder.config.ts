@@ -1,5 +1,8 @@
-import { createConfig } from "ponder";
+import { createConfig, factory } from "ponder";
+import { getAbiItem } from "viem";
 import { PoolManagerAbi } from "./abis/PoolManager";
+import { ExecutorAbi, VaultAbi, VaultFactoryAbi } from "./abis/Alonq";
+import { BASE_SEPOLIA_ID, vaults } from "./lib/vaults";
 import { CHAIN_ID, POOL_MANAGER, POOL_MANAGER_START_BLOCK, RPC_URL } from "./lib/chain";
 import { markets, stockPoolIds, tokenAddresses } from "./lib/markets";
 
@@ -24,6 +27,13 @@ export default createConfig({
       // Multi-value topic filters (our pool IDs) are capped at 100k blocks per eth_getLogs.
       ethGetLogsBlockRange: 99_000,
     },
+    // ALONQ's vaults in dev (copy activity). On mainnet they share Robinhood Chain (lib/vaults.ts).
+    baseSepolia: {
+      id: BASE_SEPOLIA_ID,
+      rpc: vaults.chain === "baseSepolia" ? vaults.rpc : "https://sepolia.base.org",
+      maxRequestsPerSecond: Number(process.env.VAULTS_RPC_MAX_RPS ?? 15),
+      ethGetLogsBlockRange: vaults.getLogsRange,
+    },
   },
   contracts: {
     // Swaps in the tracked Stock Token pools (lib/markets.json, from `pnpm sync-markets`).
@@ -45,5 +55,14 @@ export default createConfig({
         { event: "Initialize", args: { currency1: tokenAddresses } },
       ],
     },
+    VaultFactory: { chain: vaults.chain, abi: VaultFactoryAbi, address: vaults.factory, startBlock: vaults.startBlock },
+    // Every vault the factory creates.
+    Vault: {
+      chain: vaults.chain,
+      abi: VaultAbi,
+      address: factory({ address: vaults.factory, event: getAbiItem({ abi: VaultFactoryAbi, name: "VaultCreated" }), parameter: "vault" }),
+      startBlock: vaults.startBlock,
+    },
+    Executor: { chain: vaults.chain, abi: ExecutorAbi, address: vaults.executor, startBlock: vaults.startBlock },
   },
 });
