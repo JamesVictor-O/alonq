@@ -77,6 +77,12 @@ describe("buy sizing", () => {
     expect(buySize({ ...balanced, maxPerStockBps: 3000, maxPerTradeUsd: usd(100) }, usd(250), { ...fresh, inStock: usd(25) }).size).toBe(usd(5));
     expect(buySize({ ...balanced, maxPerStockBps: 10_000 }, usd(1_000), { ...fresh, cash: usd(10) }).size).toBe(usd(10));
   });
+  it("skips leader buys under the trade-size filter (contract: LeaderTradeSmall)", () => {
+    const filtered = { ...balanced, minLeaderTradeUsd: usd(50) };
+    expect(buySize(filtered, usd(49.99), fresh).skip).toBe("LeaderTradeSmall");
+    expect(buySize(filtered, usd(50), fresh)).toEqual({ size: usd(5), skip: null });
+    expect(buySize(balanced, usd(60), fresh).skip).toBeNull(); // off by default
+  });
   it("reserves the fee from the cash", () => {
     expect(buySize({ ...balanced, maxPerStockBps: 10_000 }, usd(1_000), { ...fresh, cash: usd(10), fee: usd(0.25) }).size).toBe(usd(9.75));
   });

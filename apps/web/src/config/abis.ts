@@ -12,6 +12,7 @@ const rulesTuple = {
     { name: "maxPerTradeUsd", type: "uint128" },
     { name: "stopLossFloorUsd", type: "uint128" },
     { name: "minTradeUsd", type: "uint128" },
+    { name: "minLeaderTradeUsd", type: "uint128" },
   ],
 } as const;
 
@@ -144,6 +145,8 @@ export const usdgAbi = [
     outputs: [{ type: "bool" }],
   },
   { type: "function", name: "nonces", stateMutability: "view", inputs: [{ name: "o", type: "address" }], outputs: [{ type: "uint256" }] },
+  { type: "function", name: "name", stateMutability: "view", inputs: [], outputs: [{ type: "string" }] },
+  { type: "function", name: "DOMAIN_SEPARATOR", stateMutability: "view", inputs: [], outputs: [{ type: "bytes32" }] },
   {
     type: "function",
     name: "eip712Domain",
@@ -209,6 +212,8 @@ export const erc20Abi = [
 ] as const;
 
 export const executorAbi = [
+  { type: "function", name: "DEPLOYER", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
+  { type: "function", name: "funding", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }, { type: "uint256" }] },
   { type: "function", name: "leaderOf", stateMutability: "view", inputs: [{ name: "vault", type: "address" }], outputs: [{ type: "address" }] },
 ] as const;
 

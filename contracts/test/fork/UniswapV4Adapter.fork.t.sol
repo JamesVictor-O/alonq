@@ -150,7 +150,8 @@ contract UniswapV4AdapterForkTest is Test {
             followSells: true,
             maxPerTradeUsd: 25e6,
             stopLossFloorUsd: 0,
-            minTradeUsd: 5e6
+            minTradeUsd: 5e6,
+            minLeaderTradeUsd: 0
         });
         AlonqVault[] memory vaults = new AlonqVault[](10);
         for (uint256 i; i < 10; i++) {

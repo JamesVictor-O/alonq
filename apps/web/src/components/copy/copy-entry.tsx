@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useAccount, useReadContract } from "wagmi";
@@ -34,30 +34,44 @@ export function CopyEntry({ leader }: { leader: LeaderSummary }) {
     router.replace(`${pathname}${q.size ? `?${q}` : ""}`, { scroll: false });
   };
 
+  // A vault created from this panel must not close it: the panel shows "Your vault is live" and its checklist until
+  // the user closes it. So remember that this wallet had no vault for the trader while the panel was open.
+  const [sawNoVault, setSawNoVault] = useState(false);
+  if (wantsPanel && vaults.data && !existing && !sawNoVault) setSawNoVault(true);
+  const justCreated = wantsPanel && sawNoVault && !!existing;
+
   // A copy link for someone who can't (or already does) copy this trader just shows the profile.
-  const blocked = listed === false || !!existing;
+  const blocked = listed === false || (!!existing && !justCreated);
   useEffect(() => {
     if (wantsPanel && blocked) setParam(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantsPanel, blocked]);
 
+  // The panel stays in one place in the tree whatever the button shows, so creating a vault doesn't reset it.
+  const panel = <CopyPanel open={wantsPanel && (listed === true || justCreated)} onClose={() => setParam(false)} leader={leader} mode={{ kind: "create" }} />;
   if (existing) {
     return (
-      <Link href={`/vaults/${existing.address}`} className={button}>
-        Manage vault
-      </Link>
+      <>
+        <Link href={`/vaults/${existing.address}`} className={button}>
+          Manage vault
+        </Link>
+        {panel}
+      </>
     );
   }
   if (listed === false) {
     return (
-      <div className="flex max-w-[34ch] flex-col items-start gap-2 xl:items-end xl:text-right">
-        <button type="button" disabled aria-describedby="not-listed" className={`${button} opacity-40`}>
-          Copy this trader
-        </button>
-        <p id="not-listed" className="m-0 text-[13.5px] leading-snug text-muted">
-          This trader hasn&apos;t opted in to be copied yet.
-        </p>
-      </div>
+      <>
+        <div className="flex max-w-[34ch] flex-col items-start gap-2 xl:items-end xl:text-right">
+          <button type="button" disabled aria-describedby="not-listed" className={`${button} opacity-40`}>
+            Copy this trader
+          </button>
+          <p id="not-listed" className="m-0 text-[13.5px] leading-snug text-muted">
+            This trader hasn&apos;t opted in to be copied yet.
+          </p>
+        </div>
+        {panel}
+      </>
     );
   }
   return (
@@ -65,7 +79,7 @@ export function CopyEntry({ leader }: { leader: LeaderSummary }) {
       <button type="button" disabled={registry.isLoading} onClick={() => setParam(true)} className={`${button} disabled:opacity-60`}>
         Copy this trader
       </button>
-      <CopyPanel open={wantsPanel && listed === true} onClose={() => setParam(false)} leader={leader} mode={{ kind: "create" }} />
+      {panel}
     </>
   );
 }

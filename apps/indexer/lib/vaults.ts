@@ -8,13 +8,16 @@ import dev from "../../../contracts/deployments/dev-base-sepolia-lasna.json";
  * VAULTS_START_BLOCK also moves the dev start later: Base Sepolia's public RPC answers eth_getLogs over 200
  * blocks at most, so a full backfill from the deployment is slow without a dedicated RPC (PONDER_RPC_URL_84532).
  */
+const DEFAULT_BASE_SEPOLIA_RPC = "https://sepolia.base.org,https://base-sepolia.drpc.org";
+
 export type VaultsConfig = {
   chain: "baseSepolia" | "robinhood";
+  /** One RPC URL, or several (comma-separated in the env): Ponder spreads requests and retries across them. */
   /** AlonqReactive on Reactive Network (TransferIgnored), and where to start reading it. */
   reactive: Address;
   reactiveRpc: string;
   reactiveStartBlock: number;
-  rpc: string;
+  rpc: string | string[];
   factory: Address;
   executor: Address;
   startBlock: number;
@@ -43,11 +46,14 @@ function config(): VaultsConfig {
     reactive: dev.reactive as Address,
     reactiveRpc: process.env.PONDER_RPC_URL_5318007 ?? "https://lasna-rpc.rnk.dev/",
     reactiveStartBlock: Number(process.env.REACTIVE_START_BLOCK ?? dev.reactiveStartBlock),
-    rpc: process.env.PONDER_RPC_URL_84532 ?? "https://sepolia.base.org",
+    // sepolia.base.org has pruned everything before block 50,000,000, but Ponder's startup still asks for older
+    // blocks; dRPC keeps full history, so with both, a pruned-block request is retried there instead of failing.
+    rpc: (process.env.PONDER_RPC_URL_84532 ?? DEFAULT_BASE_SEPOLIA_RPC).split(",").map((u) => u.trim()),
     factory: dev.factory as Address,
     executor: dev.executor as Address,
     startBlock: start(dev.destStartBlock),
-    getLogsRange: Number(process.env.VAULTS_GETLOGS_RANGE ?? 200),
+    // 100: dRPC's free tier caps eth_getLogs at 100 blocks (the public Base RPC at 200).
+    getLogsRange: Number(process.env.VAULTS_GETLOGS_RANGE ?? 100),
   };
 }
 

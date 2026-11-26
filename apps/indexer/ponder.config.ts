@@ -17,7 +17,13 @@ const swapsStart =
   days === "all" ? POOL_MANAGER_START_BLOCK : Math.max(POOL_MANAGER_START_BLOCK, Math.floor(markets.syncedAtBlock - Number(days) * blocksPerDay));
 
 export default createConfig({
-  database: process.env.DATABASE_URL ? { kind: "postgres", connectionString: process.env.DATABASE_URL } : { kind: "pglite" },
+  // Each chain indexes on its own: vault activity (Base Sepolia, Lasna) never waits for the long Robinhood swap
+  // backfill. Safe because no handler reads another chain's tables.
+  ordering: "multichain",
+  // PONDER_PGLITE_DIR: a separate local database (e.g. a second instance for browser runs). Default .ponder/pglite.
+  database: process.env.DATABASE_URL
+    ? { kind: "postgres", connectionString: process.env.DATABASE_URL }
+    : { kind: "pglite", ...(process.env.PONDER_PGLITE_DIR ? { directory: process.env.PONDER_PGLITE_DIR } : {}) },
   chains: {
     robinhood: {
       id: CHAIN_ID,
@@ -33,6 +39,10 @@ export default createConfig({
       rpc: vaults.chain === "baseSepolia" ? vaults.rpc : "https://sepolia.base.org",
       maxRequestsPerSecond: Number(process.env.VAULTS_RPC_MAX_RPS ?? 15),
       ethGetLogsBlockRange: vaults.getLogsRange,
+      // Testnet, so 0 by default: Ponder's finality search otherwise bisects from block 0 when its first guess is a
+      // little too new, and the public Base Sepolia RPC has pruned everything before block 50,000,000 ("pruned history
+      // unavailable"). VAULTS_REORG_WINDOW (seconds) sets it when using an archive RPC.
+      reorgWindow: Number(process.env.VAULTS_REORG_WINDOW ?? 0),
     },
     // Reactive Network (Lasna in dev): AlonqReactive's TransferIgnored, for "received by transfer, not copied".
     reactive: {
@@ -47,7 +57,8 @@ export default createConfig({
       chain: "robinhood",
       abi: PoolManagerAbi,
       address: POOL_MANAGER,
-      startBlock: swapsStart,
+      // STOCKS_FROM=latest: skip the swap backfill (a vaults-only instance); default: the SWAPS_FROM_DAYS window.
+      startBlock: process.env.STOCKS_FROM === "latest" ? "latest" : swapsStart,
       filter: { event: "Swap", args: { id: stockPoolIds } },
     },
     // New pools for Stock Tokens after the sync, reported by /health so the market list can be refreshed.

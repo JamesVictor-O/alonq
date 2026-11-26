@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useAccount, useConfig, useReadContract } from "wagmi";
 import { useQueryClient } from "@tanstack/react-query";
-import { zeroAddress, type Address } from "viem";
+import { formatUnits, parseEventLogs, zeroAddress, type Address, type TransactionReceipt } from "viem";
 import { ArrowUpRight, Pause, Pencil, Play, Plus, LogOut } from "lucide-react";
 import { twMerge } from "tailwind-merge";
 import { alonq } from "@/config/contracts";
@@ -22,6 +22,10 @@ import { CopyPanel, type LeaderSummary } from "@/components/copy/copy-panel";
 import { Sheet } from "@/components/copy/sheet";
 import { FieldError, Note, TxProgress, explorer, linkBtn, primaryBtn, secondaryBtn } from "@/components/copy/ui";
 import { useTx } from "@/components/copy/use-tx";
+import { ago, inactive, useLeaderLastTrade, useWalletBatches } from "@/components/copy/use-wallet-info";
+import { VaultChecklist } from "@/components/copy/vault-checklist";
+import { CopyNotifications } from "./copy-notifications";
+import { FundPrompt } from "@/components/fund/fund-sheet";
 import { closeStep, depositSteps, planDeposit, setModeStep } from "@/components/copy/vault-actions";
 
 const created = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
@@ -47,6 +51,7 @@ export function VaultPage({ address }: { address: Address }) {
     query: { enabled: leaderAddress !== zeroAddress },
   });
   const leaderName = v?.leaderName || registry.data?.[0] || (leaderAddress !== zeroAddress ? shortAddr(leaderAddress) : "No trader");
+  const lastTrade = useLeaderLastTrade(leaderAddress !== zeroAddress ? leaderAddress : undefined);
 
   const refresh = async () => {
     await vault.refetch();
@@ -65,6 +70,8 @@ export function VaultPage({ address }: { address: Address }) {
     );
 
   const owner = !!me && v.owner.toLowerCase() === me.toLowerCase();
+  // Until the first copy, the onboarding checklist stays up (the activity list replaces it after).
+  const listening = vaultStatus(v) === "Copying" && !(activity.data?.rows ?? []).some((r) => r.kind === "copied");
   const status = vaultStatus(v);
   const { pnl, pct } = pnlOf(v);
   const leader: LeaderSummary = {
@@ -76,6 +83,7 @@ export function VaultPage({ address }: { address: Address }) {
     riskNotes: 0,
     medianTradeUsd: null,
     topTicker: null,
+    recentTrades: [],
   };
 
   return (
@@ -159,14 +167,34 @@ export function VaultPage({ address }: { address: Address }) {
 
       {owner && status !== "Closed" && <Actions vault={v} leaderName={leaderName} onChanged={refresh} />}
 
-      <Card title="Activity">
-        <ActivityTable
-          rows={activity.data?.rows}
-          names={{ [leaderAddress.toLowerCase()]: leaderName }}
-          loading={activity.isLoading}
-          error={activity.error ? activity.error.message : null}
-          empty={`Nothing yet. Your vault acts the next time ${leaderName} trades.`}
-        />
+      <Card title={listening ? "Listening" : "Activity"}>
+        {listening && (
+          <div className="mb-5 flex flex-col gap-3">
+            <VaultChecklist vault={v.address} leader={leader} deposit={v.cash} rules={v.rules} />
+            {lastTrade.lastTradeAt !== null && (
+              <p className="m-0 text-[14.5px] text-body">
+                Last trade by {leaderName}: {ago(lastTrade.lastTradeAt)}.
+                {inactive(lastTrade.lastTradeAt) && " They haven't traded in over 30 days, so your vault may wait a while. You can withdraw any time."}
+              </p>
+            )}
+            {owner && <CopyNotifications vault={v.address} rows={activity.data?.rows} leaderName={leaderName} minLeaderTradeUsd={v.rules.minLeaderTradeUsd} />}
+          </div>
+        )}
+        {(!listening || (activity.data?.rows.length ?? 0) > 0) && (
+          <ActivityTable
+            rows={activity.data?.rows}
+            names={{ [leaderAddress.toLowerCase()]: leaderName }}
+            filters={{ [v.address.toLowerCase()]: v.rules.minLeaderTradeUsd }}
+            loading={activity.isLoading}
+            error={activity.error ? activity.error.message : null}
+            empty={`Nothing yet. Your vault acts the next time ${leaderName} trades.`}
+          />
+        )}
+        {!listening && owner && (
+          <div className="mt-4">
+            <CopyNotifications vault={v.address} rows={activity.data?.rows} leaderName={leaderName} minLeaderTradeUsd={v.rules.minLeaderTradeUsd} />
+          </div>
+        )}
       </Card>
 
       {owner && (
@@ -182,6 +210,21 @@ export function VaultPage({ address }: { address: Address }) {
 }
 
 const toUsd = (units: bigint) => Number(units) / 1e6;
+
+const withdrawnAbi = [{ type: "event", name: "Withdrawn", inputs: [{ name: "token", type: "address", indexed: true }, { name: "amount", type: "uint256", indexed: false }] }] as const;
+
+/** Stocks the close sent to the wallet as shares (Withdrawn events for anything but USDG). */
+function withdrawnTokens(receipts: TransactionReceipt[], v: VaultView): string[] {
+  const out: string[] = [];
+  for (const r of receipts) {
+    for (const ev of parseEventLogs({ abi: withdrawnAbi, eventName: "Withdrawn", logs: r.logs })) {
+      if (ev.address.toLowerCase() !== v.address.toLowerCase() || ev.args.token.toLowerCase() === alonq.usdg.toLowerCase()) continue;
+      const p = v.positions.find((x) => x.token.toLowerCase() === ev.args.token.toLowerCase());
+      out.push(p?.symbol ?? ev.args.token.slice(0, 8));
+    }
+  }
+  return out;
+}
 
 /** The weekend as the contracts define it (Friday 20:00 to Sunday 20:00, New York). */
 const isWeekend = () => weekendClosed(Math.floor(Date.now() / 1000));
@@ -268,13 +311,14 @@ function AddFunds({ vault: v, onDone }: { vault: VaultView; onDone: () => Promis
   const [touched, setTouched] = useState(false);
   const [labels, setLabels] = useState<string[]>([]);
   const tx = useTx();
+  const batches = useWalletBatches();
   const check = checkAmount(amount, balance.data, minTrade);
   const showError = touched && check.error;
 
   async function submit() {
     setTouched(true);
     if (check.error || !check.units || !address) return;
-    const plan = await planDeposit(config, address, v.address, check.units);
+    const plan = await planDeposit(config, address, v.address, check.units, batches);
     const steps = depositSteps(config, plan, v.address, check.units);
     setLabels(steps.map((s) => s.label));
     if (await tx.run(steps)) {
@@ -322,6 +366,11 @@ function AddFunds({ vault: v, onDone }: { vault: VaultView; onDone: () => Promis
         </button>
       </div>
       <FieldError id="add-amount-err">{showError ? check.error! : undefined}</FieldError>
+      <FundPrompt
+        show={balance.data !== undefined && check.units !== null && check.units > balance.data}
+        message={`You have ${fmtUsd(balance.data ?? 0n)} USDG.`}
+        needUsd={Number((check.units ?? 0n) - (balance.data ?? 0n)) / 1e6}
+      />
       <TxProgress state={tx.state} steps={labels} />
       {tx.state.status === "idle" && tx.state.notice && <Note>{tx.state.notice}</Note>}
       {tx.state.status === "done" && <Note>Funds added. The vault uses them from the next trade.</Note>}
@@ -333,26 +382,56 @@ function CloseDialog({ open, vault: v, onClose, onDone }: { open: boolean; vault
   const config = useConfig();
   const tx = useTx();
   const done = tx.state.status === "done";
+  // What the one confirmation will do, before it's signed.
+  const sells = v.positions.filter((p) => p.amount > 0n);
+  const shares = (p: (typeof sells)[number]) => Number(formatUnits(p.shares, p.decimals)).toLocaleString("en-US", { maximumFractionDigits: 4 });
+  // After it: positions the vault couldn't sell within the price check, sent to the wallet as shares instead.
+  const keptAsShares = done && tx.state.status === "done" ? withdrawnTokens(tx.state.receipts, v) : [];
+  // Refresh the page only once the result is dismissed: a closed vault no longer renders this section, so refreshing
+  // straight away would take the result (and what was sent as shares) off screen before it's read.
+  const dismiss = () => {
+    onClose();
+    if (done) void onDone();
+  };
   return (
-    <Sheet open={open} variant="center" labelledBy="close-title" onRequestClose={() => !tx.busy && onClose()}>
+    <Sheet open={open} variant="center" labelledBy="close-title" onRequestClose={() => !tx.busy && dismiss()}>
       <div className="flex flex-col gap-4 p-6">
         <h2 id="close-title" className="m-0 text-[21px] font-semibold">
           {done ? "Vault closed" : "Stop and withdraw?"}
         </h2>
         {done ? (
-          <p className="m-0 text-[15px] leading-relaxed text-body">Everything that could be sold was sold, and the USDG is back in your wallet.</p>
+          <div className="flex flex-col gap-2 text-[15px] leading-relaxed text-body">
+            <p className="m-0">The vault is closed and the USDG is in your wallet.</p>
+            {keptAsShares.length > 0 && (
+              <p className="m-0">
+                {keptAsShares.join(" and ")} couldn&apos;t be sold within your price check (the market was closed or the price was too far off), so
+                {keptAsShares.length > 1 ? " they were" : " it was"} sent to your wallet as shares instead. Nothing was sold at a bad price.
+              </p>
+            )}
+          </div>
         ) : (
-          <ul className="m-0 flex flex-col gap-2 pl-5 text-[15px] leading-relaxed text-body">
-            <li>Sells every position at market, within your price guard, and sends the USDG to your wallet.</li>
-            <li>A position that can&apos;t be sold right now (market closed, or the price is outside your guard) is sent to your wallet as tokens instead.</li>
-            <li>Stops copying for good. This can&apos;t be undone; to copy again, you&apos;d create a new vault.</li>
-          </ul>
+          <div className="flex flex-col gap-3 text-[15px] leading-relaxed text-body">
+            <p className="m-0 font-medium text-forest">
+              {sells.length > 0
+                ? `Sell ${sells.map((p) => `${shares(p)} ${p.symbol} (~${fmtUsd(p.value)})`).join(", ")} and send ~${fmtUsd(v.value)} USDG to your wallet.`
+                : `Send ${fmtUsd(v.cash)} USDG to your wallet.`}
+            </p>
+            <ul className="m-0 flex flex-col gap-2 pl-5">
+              {sells.length > 0 && (
+                <li>
+                  Each sale is checked against the stock&apos;s real price. If one fails the check, that stock is sent to your wallet as shares
+                  instead, so you never sell at a bad price.
+                </li>
+              )}
+              <li>Stops copying for good. This can&apos;t be undone; to copy again, you&apos;d create a new vault.</li>
+            </ul>
+          </div>
         )}
         <TxProgress state={tx.state} steps={["Stop and withdraw"]} />
         {tx.state.status === "idle" && tx.state.notice && <Note>{tx.state.notice}</Note>}
         <div className="flex flex-wrap items-center gap-3 pt-1">
           {done ? (
-            <button type="button" autoFocus onClick={onClose} className={primaryBtn}>
+            <button type="button" autoFocus onClick={dismiss} className={primaryBtn}>
               Done
             </button>
           ) : (
@@ -361,11 +440,11 @@ function CloseDialog({ open, vault: v, onClose, onDone }: { open: boolean; vault
                 type="button"
                 disabled={tx.busy}
                 onClick={async () => {
-                  if (await tx.run([closeStep(config, v.address)])) await onDone();
+                  await tx.run([closeStep(config, v.address)]);
                 }}
                 className={twMerge(primaryBtn, "bg-persimmon text-cream")}
               >
-                {tx.busy ? "Confirm in your wallet…" : tx.state.status === "failed" ? "Retry" : `Sell everything and withdraw ${fmtUsd(v.value)}`}
+                {tx.busy ? "Confirm in your wallet…" : tx.state.status === "failed" ? "Retry" : "Confirm once in your wallet"}
               </button>
               <button type="button" autoFocus disabled={tx.busy} onClick={onClose} className={linkBtn}>
                 Keep the vault

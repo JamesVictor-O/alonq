@@ -148,7 +148,9 @@ async function Profile({ params, searchParams }: Props) {
 /** What the copy panel shows about this trader: its header numbers and the median trade for live examples. */
 async function leaderSummary(profile: TraderProfile, address: Address, period: Period): Promise<LeaderSummary> {
   const { trader: t, indexed } = profile;
-  const copied30d = period === "30d" ? t.stats.copiedPnlPct : (await (await getTraderSource()).get(address, "30d")).trader.stats.copiedPnlPct;
+  const p30 = period === "30d" ? profile : await (await getTraderSource()).get(address, "30d");
+  const copied30d = p30.trader.stats.copiedPnlPct;
+  const since = p30.trader.stats.to - 30 * 86_400;
   return {
     address,
     name: t.name,
@@ -158,6 +160,10 @@ async function leaderSummary(profile: TraderProfile, address: Address, period: P
     riskNotes: indexed ? riskNotes(t.stats, profile.holdings, profile.trades.length).length : 0,
     medianTradeUsd: medianUsd(profile.trades.map((tr) => tr.usd)),
     topTicker: t.stats.topTickers[0] ?? null,
+    // The last 30 days, for "about N of their trades would have been copied" (lib/copy/estimate.ts).
+    recentTrades: p30.trades
+      .filter((tr) => tr.time >= since)
+      .map((tr) => ({ time: tr.time, ticker: tr.ticker, side: tr.side, qty: tr.qty, usd: tr.usd })),
   };
 }
 

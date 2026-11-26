@@ -42,7 +42,8 @@ contract DevSetup is Script {
             followSells: true,
             maxPerTradeUsd: 25e6,
             stopLossFloorUsd: 0,
-            minTradeUsd: 5e6
+            minTradeUsd: 5e6,
+            minLeaderTradeUsd: 0
         });
         Rules memory b = Rules({
             copyBps: 1000,
@@ -52,7 +53,8 @@ contract DevSetup is Script {
             followSells: true,
             maxPerTradeUsd: 25e6,
             stopLossFloorUsd: 0,
-            minTradeUsd: 5e6
+            minTradeUsd: 5e6,
+            minLeaderTradeUsd: 0
         });
 
         bytes memory eligibility = _eligibility(elig, followerPk);

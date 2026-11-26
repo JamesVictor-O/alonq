@@ -7,6 +7,7 @@ import { Mark } from "@/components/brand/logo";
 import { fmtUsd } from "@/lib/format";
 import { totals, useVaults } from "../use-vaults";
 import { VaultCard } from "./vault-card";
+import { FirstFunds } from "@/components/fund/first-funds";
 import { StatCard } from "../stat-card";
 
 export function Overview() {
@@ -28,6 +29,8 @@ export function Overview() {
       </div>
 
       {isLoading && <div className="h-40 animate-pulse rounded-[24px] bg-card" />}
+
+      {data && data.length === 0 && <FirstFunds />}
 
       {data && data.length === 0 && (
         <section className="flex flex-col items-center rounded-[24px] bg-card px-6 py-16 text-center">

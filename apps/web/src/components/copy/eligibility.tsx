@@ -17,13 +17,27 @@ import { FieldError, Note, primaryBtn } from "./ui";
  * created: EligibilityRegistry stores it. ALONQ doesn't verify identity; the wallet's owner declares it.
  */
 
-// Signed but not yet submitted (it goes in with createVault), per wallet, for this session.
-const signed = new Map<string, Hex>();
+// A signed attestation not yet submitted (it goes in with createVault), kept per wallet and terms version so the
+// user signs once. The contract refuses signatures older than 7 days, so a stored one is reused for 6.
+const MAX_AGE_MS = 6 * 24 * 3600 * 1000;
+const keyFor = (address: Address, terms: number) => `alonq.eligibility.v1:${address.toLowerCase()}:${terms}`;
 const listeners = new Set<() => void>();
 const subscribe = (cb: () => void) => {
   listeners.add(cb);
   return () => listeners.delete(cb);
 };
+
+function readProof(address: Address | undefined, terms: number | undefined): Hex | null {
+  if (!address || terms === undefined) return null;
+  try {
+    const raw = localStorage.getItem(keyFor(address, terms));
+    if (!raw) return null;
+    const { proof, at } = JSON.parse(raw) as { proof: Hex; at: number };
+    return Date.now() - at < MAX_AGE_MS ? proof : null;
+  } catch {
+    return null; // storage blocked: sign again
+  }
+}
 
 /** Whether this wallet may create a vault, and the signed attestation to send if it isn't onchain yet. */
 export function useEligibility(address: Address | undefined) {
@@ -35,15 +49,24 @@ export function useEligibility(address: Address | undefined) {
     args: address ? [address] : undefined,
     query: { enabled: !!address },
   });
-  const proof = useSyncExternalStore(subscribe, () => (address ? (signed.get(address.toLowerCase()) ?? null) : null), () => null);
+  const terms = useReadContract({ chainId, address: alonq.eligibility, abi: eligibilityAbi, functionName: "termsVersion" });
+  const [session, setSession] = useState<{ key: string; proof: Hex } | null>(null);
+  const stored = useSyncExternalStore(subscribe, () => readProof(address, terms.data), () => null);
+  const key = address && terms.data !== undefined ? keyFor(address, terms.data) : null;
+  const proof = stored ?? (session && session.key === key ? session.proof : null);
   return {
-    loading: onchain.isLoading,
+    loading: onchain.isLoading || terms.isLoading,
     passed: onchain.data === true || proof !== null,
     /** The bytes createVault takes: empty when already attested onchain. */
     proof: onchain.data === true ? ("0x" as Hex) : (proof ?? ("0x" as Hex)),
     save: (p: Hex) => {
-      if (!address) return;
-      signed.set(address.toLowerCase(), p);
+      if (!key) return;
+      setSession({ key, proof: p });
+      try {
+        localStorage.setItem(key, JSON.stringify({ proof: p, at: Date.now() }));
+      } catch {
+        /* private mode: kept for this session */
+      }
       listeners.forEach((l) => l());
     },
     refresh: () => onchain.refetch(),

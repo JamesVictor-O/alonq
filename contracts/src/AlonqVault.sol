@@ -287,6 +287,8 @@ contract AlonqVault is ReentrancyGuard {
         returns (uint256 size, SkipReason why)
     {
         Rules memory r = _rules;
+        // A filter for leaders who make many tiny trades. Buys only: a leader's small sell is still followed out.
+        if (leaderUsd < r.minLeaderTradeUsd) return (0, SkipReason.LeaderTradeSmall);
         size = leaderUsd * r.copyBps / BPS;
         if (size < r.minTradeUsd) return (0, SkipReason.TooSmall);
         if (size > r.maxPerTradeUsd) {

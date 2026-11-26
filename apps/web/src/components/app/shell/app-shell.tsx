@@ -8,6 +8,7 @@ import { Mark } from "@/components/brand/logo";
 import { appChains } from "@/config/chains";
 import { Sidebar } from "./sidebar";
 import { Topbar } from "./topbar";
+import { FundingBanner } from "./funding-banner";
 
 const target = appChains[0];
 const noSubscribe = () => () => {};
@@ -55,6 +56,7 @@ export function WalletGate({ children }: { children: ReactNode }) {
   return (
     <>
       {chainId !== target.id && <WrongNetwork />}
+      <FundingBanner />
       {children}
     </>
   );

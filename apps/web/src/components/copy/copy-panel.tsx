@@ -1,16 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useAccount, useBalance, useConfig, useReadContract, useSwitchChain } from "wagmi";
-import { waitForTransactionReceipt, writeContract } from "wagmi/actions";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useConnectModal } from "@rainbow-me/rainbowkit";
-import { parseUnits, type Address, type Hex } from "viem";
+import { type Address, type Hex } from "viem";
 import { X } from "lucide-react";
 import { twMerge } from "tailwind-merge";
 import { gsap } from "@/lib/gsap";
-import { appChains, isDev } from "@/config/chains";
+import { appChains } from "@/config/chains";
 import { alonq } from "@/config/contracts";
 import { configAbi, usdgAbi } from "@/config/abis";
 import { fmtEth, fmtUsd, shortAddr } from "@/lib/format";
@@ -39,14 +38,15 @@ import {
 import { chainId } from "@/components/app/use-vaults";
 import { EligibilityStep, useEligibility } from "./eligibility";
 import { Sheet } from "./sheet";
-import { FieldError, InlineInput, Note, Progress, Segmented, TxProgress, linkBtn, primaryBtn, secondaryBtn } from "./ui";
+import { FieldError, InlineInput, Note, Progress, Segmented, TxProgress, linkBtn, primaryBtn } from "./ui";
 import { useTx } from "./use-tx";
 import { createSteps, createdVault, planCreate, setRulesStep } from "./vault-actions";
 import { VaultChecklist } from "./vault-checklist";
+import { FundPrompt, LOW_GAS } from "@/components/fund/fund-sheet";
+import { estimateCopies, estimateSentence, suggestion, type PastTrade } from "@/lib/copy/estimate";
+import { ago, inactive, useCopyLatency, useLeaderLastTrade, useWalletBatches } from "./use-wallet-info";
 
 const target = appChains[0];
-/** Enough native gas for a few vault actions (create, deposit, rule changes, withdraw). */
-const LOW_GAS = parseUnits("0.0003", 18);
 
 /** What the panel header and the live examples need to know about the trader. */
 export type LeaderSummary = {
@@ -58,6 +58,8 @@ export type LeaderSummary = {
   riskNotes: number;
   medianTradeUsd: number | null;
   topTicker: string | null;
+  /** The leader's trades over the last 30 days, for the copy estimate. Empty when not known (e.g. edit mode). */
+  recentTrades: PastTrade[];
 };
 
 export type PanelMode =
@@ -199,11 +201,16 @@ function Body({
   const balance = useReadContract({ chainId, address: alonq.usdg, abi: usdgAbi, functionName: "balanceOf", args: address ? [address] : undefined, query: { enabled: !!address } });
   const deposit = edit ? mode.netDeposits : (checkAmount(amount, undefined, 0n).units ?? 0n);
 
-  useEffect(() => onBusy(tx.busy), [tx.busy, onBusy]);
+  useEffect(() => {
+    onBusy(tx.busy);
+  }, [tx.busy, onBusy]);
 
   // The steps cross-fade.
   const fade = useRef<HTMLDivElement>(null);
-  const view = !isConnected ? "connect" : !edit && !eligibility.passed ? "eligibility" : `${screen}-${tx.state.status === "done" ? "done" : ""}`;
+  // Until the onchain eligibility check answers, show no step: an already-eligible wallet would otherwise flash the
+  // form (and lose anything typed into it) before jumping to the amount.
+  const checking = !edit && !eligibility.passed && eligibility.loading;
+  const view = !isConnected ? "connect" : checking ? "checking" : !edit && !eligibility.passed ? "eligibility" : `${screen}-${tx.state.status === "done" ? "done" : ""}`;
   useEffect(() => {
     if (!fade.current || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     gsap.fromTo(fade.current, { autoAlpha: 0, y: 8 }, { autoAlpha: 1, y: 0, duration: 0.3, ease: "power2.out" });
@@ -224,6 +231,8 @@ function Body({
         </button>
       </Section>
     );
+  } else if (checking) {
+    content = null;
   } else if (!edit && !eligibility.passed) {
     content = (
       <Section title="Before you start">
@@ -242,6 +251,7 @@ function Body({
         balance={balance.data}
         refetchBalance={() => balance.refetch()}
         minTrade={minTrade}
+        estimate={<CopyEstimate leader={leader} form={form} deposit={checkAmount(amount, undefined, 0n).units ?? 0n} />}
         onNext={(units) => {
           // A preset's stop-loss follows the deposit; custom values stay as typed.
           if (preset !== "custom") setForm((f) => presetForm(preset, units, f));
@@ -320,7 +330,43 @@ function Body({
           <Progress step={screen === "amount" ? 1 : screen === "rules" ? 2 : 3} total={3} />
         </div>
       )}
+      {!edit && screen === "amount" && <InactiveLeader leader={leader} />}
       <div ref={fade}>{content}</div>
+    </div>
+  );
+}
+
+/**
+ * "With $20, about 6 of Solid Ermine's 14 trades last month would have been copied", replayed with these rules
+ * and this amount (lib/copy/estimate.ts), plus one suggestion when fewer than half would. Never blocks.
+ */
+function CopyEstimate({ leader, form, deposit }: { leader: LeaderSummary; form: RuleForm; deposit: bigint }) {
+  const result = useMemo(() => {
+    if (deposit === 0n || leader.recentTrades.length === 0 || Object.keys(ruleErrors(form, deposit)).length > 0) return null;
+    const r = toRules(form);
+    const rules = { ...r, followSells: r.followSells };
+    const e = estimateCopies(leader.recentTrades, rules, deposit);
+    return { sentence: estimateSentence(e, leader.name, deposit, rules), tip: suggestion(leader.recentTrades, rules, deposit) };
+  }, [leader, form, deposit]);
+  if (!result?.sentence) return null;
+  return (
+    <p aria-live="polite" className="m-0 text-[14px] leading-relaxed text-body">
+      {result.sentence}
+      {result.tip && <span className="mt-1 block font-medium text-forest">{result.tip}</span>}
+    </p>
+  );
+}
+
+/** A leader who hasn't traded in 30+ days: say so before money goes in. Never blocks. */
+function InactiveLeader({ leader }: { leader: LeaderSummary }) {
+  const { lastTradeAt } = useLeaderLastTrade(leader.address);
+  if (!inactive(lastTradeAt)) return null;
+  return (
+    <div className="mb-5">
+      <Note tone="warn">
+        {leader.name} last traded {ago(lastTradeAt!)}. Your vault only acts when they trade, so it may sit idle. You can still go ahead, and
+        withdraw any time.
+      </Note>
     </div>
   );
 }
@@ -346,6 +392,7 @@ function AmountStep({
   balance,
   refetchBalance,
   minTrade,
+  estimate,
   onNext,
 }: {
   owner: Address;
@@ -354,28 +401,20 @@ function AmountStep({
   balance: bigint | undefined;
   refetchBalance: () => Promise<unknown>;
   minTrade: bigint;
+  estimate: ReactNode;
   onNext: (units: bigint) => void;
 }) {
   const [touched, setTouched] = useState(false);
   const eth = useBalance({ address: owner, chainId });
   const check = checkAmount(amount, balance, minTrade);
   const showError = touched && check.error;
-  const config = useConfig();
-  const [minting, setMinting] = useState<"idle" | "wallet" | "pending">("idle");
-
-  async function mint() {
-    try {
-      setMinting("wallet");
-      const hash = await writeContract(config, { chainId, address: alonq.usdg, abi: usdgAbi, functionName: "mint", args: [owner, 500_000_000n] });
-      setMinting("pending");
-      await waitForTransactionReceipt(config, { hash, chainId });
-      await refetchBalance();
-    } catch {
-      /* cancelled or failed: the button comes back */
-    } finally {
-      setMinting("idle");
-    }
-  }
+  // A balance below what's typed: add funds right here, without closing the panel.
+  const short = balance !== undefined && check.units !== null && check.units > balance;
+  useEffect(() => {
+    // Funds that arrive while the panel is open show up without a reload.
+    const id = setInterval(() => void refetchBalance(), 8000);
+    return () => clearInterval(id);
+  }, [refetchBalance]);
 
   return (
     <Section title="How much goes into this vault?">
@@ -442,30 +481,18 @@ function AmountStep({
           </div>
         </div>
 
-        {eth.data && eth.data.value < LOW_GAS && (
-          <Note tone="warn">
-            You&apos;ll need a little {target.nativeCurrency.symbol} on {target.name} for gas ({fmtEth(eth.data.value)} now). Copies
-            themselves cost you no gas.{" "}
-            <a
-              className="underline underline-offset-4"
-              href={isDev ? "https://docs.base.org/base-chain/tools/network-faucets" : "https://docs.robinhood.com/chain/"}
-              target="_blank"
-              rel="noreferrer"
-            >
-              {isDev ? "Get test ETH" : "Bridge ETH to Robinhood Chain"}
-            </a>
-          </Note>
-        )}
+        {estimate}
+
+        <FundPrompt show={short} message={`You have ${fmtUsd(balance ?? 0n)} USDG.`} needUsd={Number((check.units ?? 0n) - (balance ?? 0n)) / 1e6} />
+        <FundPrompt
+          show={!short && !!eth.data && eth.data.value < LOW_GAS}
+          message={`You'll need a little ${target.nativeCurrency.symbol} on ${target.name} for gas (${fmtEth(eth.data?.value ?? 0n)} now). Copies themselves cost you no gas.`}
+        />
 
         <div className="flex flex-wrap items-center gap-3 pt-2">
           <button type="submit" className={primaryBtn}>
             Continue
           </button>
-          {isDev && (
-            <button type="button" disabled={minting !== "idle"} onClick={mint} className={secondaryBtn}>
-              {minting === "wallet" ? "Confirm in your wallet…" : minting === "pending" ? "Minting…" : "Mint 500 test USDG"}
-            </button>
-          )}
         </div>
       </form>
     </Section>
@@ -518,6 +545,9 @@ function RulesStep({
             <InlineInput label="Most per trade, dollars" prefix="$" value={form.maxPerTrade} error={shown.maxPerTrade} onChange={(v) => onChange({ maxPerTrade: v })} /> per trade.
           </span>
           {example && <span className="mt-1 block text-[14px] font-normal leading-snug text-body">{example}</span>}
+          <span className="mt-2 block font-normal">
+            <CopyEstimate leader={leader} form={form} deposit={deposit} />
+          </span>
         </Rule>
         <Rule title="Price check, weekdays" error={shown.weekdayGuardPct}>
           On weekdays, skip if the price is more than{" "}
@@ -542,6 +572,13 @@ function RulesStep({
         </Rule>
         <Rule title="Smallest copy" error={shown.minTradeUsd}>
           Skip copies smaller than <InlineInput label="Smallest copy, dollars" prefix="$" value={form.minTradeUsd} error={shown.minTradeUsd} onChange={(v) => onChange({ minTradeUsd: v })} />.
+        </Rule>
+        <Rule title="Leader trade size" error={shown.minLeaderTradeUsd}>
+          Only copy trades where the leader spends at least{" "}
+          <InlineInput label="Smallest leader trade to copy, dollars" prefix="$" value={form.minLeaderTradeUsd} error={shown.minLeaderTradeUsd} onChange={(v) => onChange({ minLeaderTradeUsd: v })} />.
+          <span className="mt-1 block text-[14px] font-normal leading-snug text-body">
+            {form.minLeaderTradeUsd.trim() === "0" ? "Off: every trade counts. Useful for leaders who make lots of tiny trades." : "Smaller buys by the leader are skipped. Their sells are always followed."}
+          </span>
         </Rule>
         <Rule title="Sells">
           <span>{FIXED_BEHAVIOUR[0]}</span>
@@ -672,15 +709,17 @@ function ReviewStep({
   const [vault, setVault] = useState<Address | null>(null);
   const [labels, setLabels] = useState<string[]>([]);
   const fee = useReadContract({ chainId, address: alonq.config, abi: configAbi, functionName: "fee" });
+  const batches = useWalletBatches();
+  const latency = useCopyLatency();
   const plan = useQuery({
-    queryKey: ["create-plan", owner, deposit.toString()],
-    queryFn: () => planCreate(config, owner, deposit),
+    queryKey: ["create-plan", owner, deposit.toString(), batches],
+    queryFn: () => planCreate(config, owner, deposit, batches),
     staleTime: 15_000,
   });
   const s = tx.state;
 
   async function start() {
-    const fresh = await planCreate(config, owner, deposit).catch(() => plan.data);
+    const fresh = await planCreate(config, owner, deposit, batches).catch(() => plan.data);
     if (!fresh) return;
     const steps = createSteps(config, fresh, owner, leader.address, rules, deposit, eligibility);
     setLabels(steps.map((x) => x.label));
@@ -719,26 +758,37 @@ function ReviewStep({
           </ul>
         </Row>
         <Row label="Fee">
-          <span className="text-[15px]">
-            {fee.data ? `Fee: ${fmtUsd(fee.data[0])} per copied trade. Skipped trades are free.` : "Checking the fee…"}
-          </span>
+          <span className="text-[15px]">{fee.data ? feeSentence(fee.data[0], rules.maxPerTradeUsd) : "Checking the fee…"}</span>
         </Row>
       </dl>
 
-      <p className="m-0 text-[15px] leading-relaxed text-body">
-        From now on, every Stock Token trade {leader.name} makes is checked against these rules and copied by your vault, usually
-        within about a second. Trades they made before today are not copied.
-      </p>
+      <div className="flex flex-col gap-2 text-[15px] leading-relaxed text-body">
+        <p className="m-0">
+          From now on, every Stock Token trade {leader.name} makes is checked against these rules and copied by your vault. Trades they
+          made before today are not copied.
+        </p>
+        <p className="m-0">
+          Copying runs 24/7: on weekdays against the stock&apos;s real price, on weekends and overnight against the last real price.
+          {latency !== null && ` Copies usually land within ${latency} seconds.`}
+        </p>
+        <p className="m-0">You can pause or withdraw at any time. Only your wallet can withdraw.</p>
+      </div>
 
       {running ? (
         <TxProgress state={s} steps={labels} />
       ) : (
         <>
           {s.status === "idle" && s.notice && <Note>{s.notice}</Note>}
-          {plan.data && plan.data.kind !== "ready" && (
+          {plan.data && (
             <p className="m-0 text-[13.5px] text-muted">
-              Your wallet asks twice:{" "}
-              {plan.data.kind === "permit" ? "a USDG permit signature (no gas), then the vault transaction." : `a USDG approval for exactly ${fmtUsd(deposit)}, then the vault transaction.`}
+              Creates your vault and deposits {fmtUsd(deposit)}.{" "}
+              {plan.data.path.prompts === 1
+                ? plan.data.path.kind === "batch" && plan.data.path.steps[0] !== "Create vault"
+                  ? `The USDG approval (exactly ${fmtUsd(deposit)}) and the vault go in one confirmation.`
+                  : "One confirmation."
+                : plan.data.path.kind === "permit"
+                  ? "First a USDG permit signature (no gas), then the vault transaction."
+                  : `First a USDG approval for exactly ${fmtUsd(deposit)}, then the vault transaction.`}
             </p>
           )}
         </>
@@ -756,12 +806,19 @@ function ReviewStep({
           </>
         ) : (
           <button type="button" disabled={tx.busy || plan.isLoading} onClick={start} className={primaryBtn}>
-            {tx.busy ? (s.status === "pending" ? "Confirming…" : "Confirm in your wallet…") : `Create vault and deposit ${fmtUsd(deposit)}`}
+            {tx.busy ? (s.status === "pending" ? "Confirming…" : "Confirm in your wallet…") : (plan.data?.path.button ?? "Preparing…")}
           </button>
         )}
       </div>
     </Section>
   );
+}
+
+/** The fee per copied trade in dollars and as a share of a full copy; skipped trades are free. */
+function feeSentence(fee: bigint, maxPerTrade: bigint): string {
+  if (fee === 0n) return "No fee per copied trade (0%). Skipped trades are free.";
+  const pct = maxPerTrade > 0n ? (Number(fee) / Number(maxPerTrade)) * 100 : 0;
+  return `Fee: ${fmtUsd(fee)} per copied trade (${pct.toFixed(pct < 1 ? 2 : 1)}% of a ${fmtUsd(maxPerTrade)} copy). Skipped trades are free.`;
 }
 
 function Row({ label, onEdit, children }: { label: string; onEdit?: () => void; children: ReactNode }) {

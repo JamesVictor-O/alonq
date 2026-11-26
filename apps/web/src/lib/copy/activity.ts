@@ -26,6 +26,7 @@ export const SKIP_REASONS = [
   "NotListed",
   "BadPrice",
   "SellsOff",
+  "LeaderTradeSmall",
 ] as const;
 export type SkipReason = (typeof SKIP_REASONS)[number];
 
@@ -80,7 +81,13 @@ const pct = (bps: number) => `${(bps / 100).toLocaleString("en-US", { maximumFra
 export const isWeekend = weekendClosed;
 
 /** A skip's reason in the activity list's words, or null when there's none to give. */
-export function skipReasonText(r: Pick<ActivityRow, "reason" | "isBuy" | "guardMode" | "guardBps" | "deviationBps" | "time">): string | null {
+/** Context a few reasons need: who the leader is, and the vault's trade-size filter. */
+export type ReasonContext = { leaderName?: string; minLeaderTradeUsd?: bigint };
+
+export function skipReasonText(
+  r: Pick<ActivityRow, "reason" | "isBuy" | "guardMode" | "guardBps" | "deviationBps" | "time" | "leaderValue">,
+  ctx: ReasonContext = {},
+): string | null {
   switch (SKIP_REASONS[r.reason ?? 0]) {
     case "PriceGuard": {
       const off = r.deviationBps ? pct(r.deviationBps) : null;
@@ -120,6 +127,13 @@ export function skipReasonText(r: Pick<ActivityRow, "reason" | "isBuy" | "guardM
       return "the price feed gave no valid price";
     case "SellsOff":
       return "you don't copy sells";
+    case "LeaderTradeSmall": {
+      const who = ctx.leaderName ?? "The leader";
+      const size = r.leaderValue ? money(r.leaderValue) : null;
+      const filter = ctx.minLeaderTradeUsd ? money(ctx.minLeaderTradeUsd) : null;
+      if (size && filter) return `${who}'s trade was ${size}, under your ${filter} filter`;
+      return `${who}'s trade was under your trade-size filter`;
+    }
     default:
       return null;
   }
@@ -134,7 +148,7 @@ export type Described = {
 };
 
 /** What a row says in each column of the activity list. `leaderName` names the leader in transfer rows. */
-export function describe(r: ActivityRow, leaderName = "The leader"): Described {
+export function describe(r: ActivityRow, leaderName = "The leader", minLeaderTradeUsd?: bigint): Described {
   const side = r.isBuy === null ? null : r.isBuy ? "Buy" : "Sell";
   const stock = r.symbol ?? (r.token ? `${r.token.slice(0, 6)}…` : null);
   let leaderSize: string | null = null;
@@ -154,7 +168,7 @@ export function describe(r: ActivityRow, leaderName = "The leader"): Described {
     }
     case "skipped":
     case "failed": {
-      const why = r.kind === "failed" ? "the copy couldn't run (execution failed)" : skipReasonText(r);
+      const why = r.kind === "failed" ? "the copy couldn't run (execution failed)" : skipReasonText(r, { leaderName, minLeaderTradeUsd });
       return { side, stock, leaderSize, result: why ? `Skipped: ${why}` : "Skipped", tone: "skipped" };
     }
     case "transfer": {

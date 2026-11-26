@@ -49,6 +49,7 @@ describe("presets", () => {
       maxPerTradeUsd: usd(25),
       stopLossFloorUsd: usd(80),
       minTradeUsd: usd(5),
+      minLeaderTradeUsd: 0n,
     });
   });
   it("Careful: 5%, $10, 0.5% / 1.5%, 25% per stock, stop at 85%", () => {
@@ -69,6 +70,24 @@ describe("presets", () => {
     expect(presetOf(f, usd(100))).toBe("balanced");
     expect(presetOf({ ...f, offHoursGuardPct: "3" }, usd(100))).toBe("custom");
     expect(presetOf({ ...f, minTradeUsd: "10" }, usd(100))).toBe("balanced"); // the minimum isn't a preset value
+  });
+});
+
+describe("leader trade-size filter", () => {
+  it("is off in the presets, and setting it makes the preset Custom", () => {
+    const f = presetForm("balanced", usd(100));
+    expect(f.minLeaderTradeUsd).toBe("0");
+    expect(presetOf({ ...f, minLeaderTradeUsd: "50" }, usd(100))).toBe("custom");
+    expect(toRules({ ...f, minLeaderTradeUsd: "50" }).minLeaderTradeUsd).toBe(usd(50));
+  });
+  it("shows in the sentences only when on, and in the live example", () => {
+    const f = { ...presetForm("balanced", usd(100)), minLeaderTradeUsd: "50" };
+    expect(ruleSentences(toRules(f))).toContain("Only copy trades where the leader spends at least $50.");
+    expect(ruleSentences(toRules(presetForm("balanced", usd(100))))).not.toContain("Only copy trades where the leader spends at least $0.");
+    expect(tradeExample(f, "Ada", 40, "NVDA", usd(100))).toBe("If Ada buys $40 of NVDA, that's under your $50 filter, so that trade is skipped.");
+  });
+  it("needs a dollar amount", () => {
+    expect(ruleErrors({ ...presetForm("balanced", usd(100)), minLeaderTradeUsd: "" }, usd(100)).minLeaderTradeUsd).toBeDefined();
   });
 });
 

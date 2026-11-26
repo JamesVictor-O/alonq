@@ -71,6 +71,11 @@ group("activity", () => {
     expect(skip(0)).toBe("Skipped");
   });
 
+  it("a trade-size filter skip names the leader's trade and the filter", () => {
+    const d = describe({ ...base, kind: "skipped", reason: 16, leaderValue: "12000000" }, "Ada", 50_000_000n);
+    expect(d.result).toBe("Skipped: Ada's trade was $12, under your $50 filter");
+  });
+
   it("a failed vault call is an execution-failed skip", () => {
     expect(describe({ ...base, kind: "failed", reason: 11 }).result).toBe("Skipped: the copy couldn't run (execution failed)");
   });

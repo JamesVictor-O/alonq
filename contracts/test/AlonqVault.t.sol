@@ -78,6 +78,24 @@ contract AlonqVaultTest is Fixture {
         _buy(40e6); // 10% = $4 < $5
     }
 
+    function test_leaderTradeFilterSkipsSmallLeaderBuys() public {
+        Rules memory r = _rules();
+        r.minLeaderTradeUsd = 50e6; // only copy leader buys of $50 or more
+        _setRules(r);
+        _expectSkip(true, SkipReason.LeaderTradeSmall);
+        _buy(49.99e6);
+        assertEq(usdg.balanceOf(address(vault)), 100e6, "nothing spent");
+        assertEq(uint8(_buy(50e6)), uint8(Outcome.Copied), "at the filter: copied ($5)");
+    }
+
+    function test_leaderTradeFilterOffByDefault_andNeverBlocksSells() public {
+        assertEq(uint8(_buy(60e6)), uint8(Outcome.Copied), "filter 0: a $60 leader buy copies ($6)");
+        Rules memory r = _rules();
+        r.minLeaderTradeUsd = 1_000e6;
+        _setRules(r);
+        assertEq(uint8(_sell(1e18)), uint8(Outcome.Copied), "the leader's exit is followed whatever its size");
+    }
+
     function test_perTradeCapUnderTheMinimum() public {
         Rules memory r = _rules();
         r.maxPerTradeUsd = 3e6; // a cap below the $5 minimum

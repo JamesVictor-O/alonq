@@ -27,6 +27,7 @@ export type Rules = {
   maxPerTradeUsd: bigint;
   stopLossFloorUsd: bigint;
   minTradeUsd: bigint;
+  minLeaderTradeUsd: bigint;
 };
 
 /** The rules as typed into the sentences. Strings, so half-typed numbers survive. */
@@ -39,6 +40,8 @@ export type RuleForm = {
   /** Stop-loss floor in dollars; "0" turns it off. */
   stopUsd: string;
   minTradeUsd: string;
+  /** Only copy leader buys of at least this many dollars; "0" = off. Changing it makes the preset Custom. */
+  minLeaderTradeUsd: string;
   /** Not a control (always on in the app); kept so editing a vault never changes it. */
   followSells: boolean;
 };
@@ -111,6 +114,7 @@ export function presetForm(key: PresetKey, deposit: bigint, keep?: Pick<RuleForm
     stockPct: String(p.stockPct),
     stopUsd: unitsToInput(stopFor(deposit, p.stopShare)),
     minTradeUsd: keep?.minTradeUsd ?? DEFAULT_MIN_TRADE,
+    minLeaderTradeUsd: "0",
     followSells: keep?.followSells ?? true,
   };
 }
@@ -130,7 +134,8 @@ export function presetOf(f: RuleForm, deposit: bigint): Preset {
       num(f.weekdayGuardPct) === num(p.weekdayGuardPct) &&
       num(f.offHoursGuardPct) === num(p.offHoursGuardPct) &&
       num(f.stockPct) === num(p.stockPct) &&
-      parseUsd(f.stopUsd) === parseUsd(p.stopUsd);
+      parseUsd(f.stopUsd) === parseUsd(p.stopUsd) &&
+      (parseUsd(f.minLeaderTradeUsd) ?? 0n) === 0n;
     if (same) return key;
   }
   return "custom";
@@ -167,6 +172,8 @@ export function ruleErrors(f: RuleForm, deposit: bigint): RuleErrors {
   if (!(stock >= 1 && stock <= BPS)) e.stockPct = "Use a per-stock limit between 0.01% and 100%.";
 
   const stop = parseUsd(f.stopUsd);
+  if (parseUsd(f.minLeaderTradeUsd) === null) e.minLeaderTradeUsd = "Enter a dollar amount, or 0 to copy every trade.";
+
   if (stop === null) e.stopUsd = "Enter a dollar amount, or 0 for no stop-loss.";
   else if (deposit > 0n && stop >= deposit) e.stopUsd = `The stop-loss must be below the ${fmt(deposit)} you're putting in.`;
   for (const k of Object.keys(e) as (keyof RuleErrors)[]) if (e[k] === undefined) delete e[k];
@@ -199,6 +206,7 @@ export function toRules(f: RuleForm): Rules {
     maxPerTradeUsd: parseUsd(f.maxPerTrade) ?? 0n,
     stopLossFloorUsd: parseUsd(f.stopUsd) ?? 0n,
     minTradeUsd: parseUsd(f.minTradeUsd) ?? 0n,
+    minLeaderTradeUsd: parseUsd(f.minLeaderTradeUsd) ?? 0n,
   };
 }
 
@@ -212,6 +220,7 @@ export function fromRules(r: Rules): RuleForm {
     stockPct: bpsToPct(r.maxPerStockBps),
     stopUsd: unitsToInput(r.stopLossFloorUsd),
     minTradeUsd: unitsToInput(r.minTradeUsd),
+    minLeaderTradeUsd: unitsToInput(r.minLeaderTradeUsd),
     followSells: r.followSells,
   };
 }
@@ -225,7 +234,8 @@ export const sameRules = (a: Rules, b: Rules) =>
   a.followSells === b.followSells &&
   a.maxPerTradeUsd === b.maxPerTradeUsd &&
   a.stopLossFloorUsd === b.stopLossFloorUsd &&
-  a.minTradeUsd === b.minTradeUsd;
+  a.minTradeUsd === b.minTradeUsd &&
+  a.minLeaderTradeUsd === b.minLeaderTradeUsd;
 
 // ------------------------------------------------------------------------------------------ examples
 
@@ -255,9 +265,15 @@ export function tradeExample(f: RuleForm, leaderName: string, medianTradeUsd: nu
   const stock = pctToBps(f.stockPct);
   if (!(copyBps >= 1) || cap === null || min === null || !(stock >= 1)) return null;
   const leaderUsd = BigInt(Math.max(0, Math.round(medianTradeUsd * 1e6)));
-  const s = buySize({ copyBps, maxPerTradeUsd: cap, maxPerStockBps: stock, minTradeUsd: min }, leaderUsd, { value: deposit, inStock: 0n, cash: deposit });
+  const filter = parseUsd(f.minLeaderTradeUsd) ?? 0n;
+  const s = buySize({ copyBps, maxPerTradeUsd: cap, maxPerStockBps: stock, minTradeUsd: min, minLeaderTradeUsd: filter }, leaderUsd, {
+    value: deposit,
+    inStock: 0n,
+    cash: deposit,
+  });
   const what = ticker ? ` of ${ticker}` : "";
   const head = `If ${leaderName} buys ${dollars(medianTradeUsd)}${what}`;
+  if (s.skip === "LeaderTradeSmall") return `${head}, that's under your ${money(filter)} filter, so that trade is skipped.`;
   if (s.skip === "TooSmall") return `${head}, your share is under your ${money(min)} minimum, so that trade is skipped.`;
   if (s.skip) return `${head}, your limits leave less than your ${money(min)} minimum, so that trade is skipped.`;
   const capped = s.size === cap && (leaderUsd * BigInt(copyBps)) / 10_000n > cap;
@@ -274,6 +290,7 @@ export function ruleSentences(r: Rules): string[] {
     `On weekends and overnight, compare to the last real price and skip beyond ${bpsToPct(r.offHoursGuardBps)}%.`,
     `At most ${bpsToPct(r.maxPerStockBps)}% of the vault in one stock.`,
     `Skip copies smaller than ${money(r.minTradeUsd)}.`,
+    ...(r.minLeaderTradeUsd > 0n ? [`Only copy trades where the leader spends at least ${money(r.minLeaderTradeUsd)}.`] : []),
     r.stopLossFloorUsd > 0n ? `Sell everything and stop if the vault falls below ${money(r.stopLossFloorUsd)}.` : "No stop-loss.",
     r.followSells ? "When the leader sells, sell the same share of your position." : "The leader's sells aren't copied.",
   ];

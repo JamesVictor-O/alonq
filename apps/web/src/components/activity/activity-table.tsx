@@ -16,6 +16,7 @@ const time = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", 
 export function ActivityTable({
   rows,
   names,
+  filters,
   showVault,
   empty,
   loading,
@@ -24,12 +25,20 @@ export function ActivityTable({
   rows: ActivityRow[] | undefined;
   /** Display names by lower-cased leader address. */
   names: Record<string, string>;
+  /** Each vault's trade-size filter (lower-cased vault address), so a filtered skip can name it. */
+  filters?: Record<string, bigint>;
   showVault?: (vault: Address) => string;
   empty: string;
   loading?: boolean;
   error?: string | null;
 }) {
-  if (error) return <p className="m-0 rounded-2xl bg-butter/40 px-4 py-3 text-[14px]">{error} Activity shows up once the indexer is running.</p>;
+  if (error)
+    return (
+      <p className="m-0 rounded-2xl bg-butter/40 px-4 py-3 text-[14px]">
+        Activity is unavailable right now ({error.replace(/\.$/, "")}). Balances, holdings and rules on this page are read straight from the
+        chain, so they&apos;re current.
+      </p>
+    );
   if (loading && !rows) return <div className="h-24 animate-pulse rounded-2xl bg-canvas" />;
   if (!rows || rows.length === 0) return <p className="m-0 py-6 text-center text-[15px] text-muted">{empty}</p>;
   return (
@@ -51,7 +60,7 @@ export function ActivityTable({
         <tbody>
           {rows.map((r) => {
             const leaderName = r.leader ? (names[r.leader.toLowerCase()] ?? shortAddr(r.leader)) : "The leader";
-            const d = describe(r, leaderName);
+            const d = describe(r, leaderName, filters?.[r.vault.toLowerCase()]);
             return (
               <tr key={r.id} className="border-t border-hairline align-top">
                 <td className="tabular-nums whitespace-nowrap py-3 text-muted">{time.format(new Date(r.time * 1000))}</td>

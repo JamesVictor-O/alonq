@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.29;
 
+import { console } from "forge-std/Script.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { DeployBase } from "./DeployBase.s.sol";
 import { TokenRegistry } from "../src/TokenRegistry.sol";
@@ -24,12 +25,13 @@ contract DeployRobinhood is DeployBase {
     // Verified: fork-tested in test/fork/UniswapV4Adapter.fork.t.sol and apps/indexer/lib/chain.ts.
     address internal constant USDG = 0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168;
     address internal constant POOL_MANAGER = 0x8366a39CC670B4001A1121B8F6A443A643e40951;
-    address internal constant NVDA = 0xd0601CE157Db5bdC3162BbaC2a2C8aF5320D9EEC;
     // From the Reactive docs (Robinhood Chain callback proxy); re-check before deploying.
     address internal constant CALLBACK_PROXY = 0x476F44b11F5C942c58f4c8E3d0300E5710743585;
 
-    // TODO(mainnet): Uniswap Universal Router on Robinhood Chain (Uniswap v4 deployments page).
-    address internal constant UNIVERSAL_ROUTER = address(0);
+    // Uniswap v4 deployments page, Robinhood Chain (4663); verified onchain (code present, same PoolManager).
+    // Leaders may route through either version, so both are venues.
+    address internal constant UNIVERSAL_ROUTER = 0x8876789976dEcBfCbBbe364623C63652db8C0904;
+    address internal constant UNIVERSAL_ROUTER_2_1_2 = 0x204FAca1764B154221e35c0d20aBb3c525710498;
     // TODO(mainnet): Rialto's settlement contract (Rialto docs).
     address internal constant RIALTO = address(0);
     /// @notice No L2 Sequencer Uptime Feed for Robinhood Chain on Chainlink's list yet (checked 2026-11-25: it covers
@@ -39,8 +41,8 @@ contract DeployRobinhood is DeployBase {
     address internal constant SEQUENCER_FEED = address(0);
 
     // Stock Tokens, their Chainlink Standard Proxy feeds and measured live windows: config/robinhood-feeds.json
-    // (verified onchain by `pnpm check-feeds`). Routes: only NVDA's is set below (fork-tested).
-    // TODO(mainnet): a buy and sell route for every other token in the config, from quotes on a fork.
+    // (verified onchain by `pnpm check-feeds`). Their buy and sell routes: config/routes/<SYMBOL>.json (picked
+    // with Uniswap's V4Quoter by `pnpm find-routes`). Listed: tokens with a route within LIST_MAX_BPS of Chainlink.
 
     /// @dev One config entry; fields in alphabetical order, as vm.parseJson returns them.
     struct FeedEntry {
@@ -51,7 +53,6 @@ contract DeployRobinhood is DeployBase {
     }
 
     function run() external {
-        require(UNIVERSAL_ROUTER != address(0), "TODO: Universal Router address");
         TokenRegistry.Seed[] memory seeds = _seeds();
 
         uint256 pk = vm.envUint("PRIVATE_KEY");
@@ -62,14 +63,10 @@ contract DeployRobinhood is DeployBase {
         vm.startBroadcast(pk);
         UniswapV4Adapter adapter =
             new UniswapV4Adapter(vm.addr(pk), IPoolManagerV4(POOL_MANAGER), IERC20(USDG));
-        // NVDA's deepest route: USDG → ETH (0.05%) → NVDA (0.05%), fork-tested.
-        IPoolManagerV4.PoolKey memory usdgEth = IPoolManagerV4.PoolKey(address(0), USDG, 500, 10, address(0));
-        IPoolManagerV4.PoolKey memory ethNvda = IPoolManagerV4.PoolKey(address(0), NVDA, 500, 10, address(0));
-        IPoolManagerV4.PoolKey[] memory path = new IPoolManagerV4.PoolKey[](2);
-        (path[0], path[1]) = (usdgEth, ethNvda);
-        bytes memory buyRoute = abi.encode(path);
-        (path[0], path[1]) = (ethNvda, usdgEth);
-        adapter.setRoute(NVDA, buyRoute, abi.encode(path));
+        for (uint256 i; i < seeds.length; i++) {
+            (bytes memory buyRoute, bytes memory sellRoute) = _routes(_symbol(i));
+            adapter.setRoute(seeds[i].token, buyRoute, sellRoute);
+        }
         vm.stopBroadcast();
 
         Config memory c;
@@ -79,9 +76,9 @@ contract DeployRobinhood is DeployBase {
         c.usdg = USDG;
         c.adapter = address(adapter);
         c.seeds = seeds;
-        c.venues = new address[](RIALTO == address(0) ? 2 : 3);
-        (c.venues[0], c.venues[1]) = (POOL_MANAGER, UNIVERSAL_ROUTER);
-        if (RIALTO != address(0)) c.venues[2] = RIALTO;
+        c.venues = new address[](RIALTO == address(0) ? 3 : 4);
+        (c.venues[0], c.venues[1], c.venues[2]) = (POOL_MANAGER, UNIVERSAL_ROUTER, UNIVERSAL_ROUTER_2_1_2);
+        if (RIALTO != address(0)) c.venues[3] = RIALTO;
         c.sequencerFeed = SEQUENCER_FEED;
         c.maxHeldAge = 72 hours;
         c.feeRecipient = vm.envOr("FEE_RECIPIENT", address(0));
@@ -98,21 +95,62 @@ contract DeployRobinhood is DeployBase {
         _write(k, c, "./deployments/robinhood-reactive.json");
     }
 
-    /// @dev config/robinhood-feeds.json as registry seeds. Every entry must have a measured live window.
-    function _seeds() internal view returns (TokenRegistry.Seed[] memory seeds) {
+    string[] internal symbols; // of the listed seeds, in order
+
+    /// @dev config/robinhood-feeds.json as registry seeds: every token with a measured live window and a working
+    /// buy and sell route. Tokens without a route are left out, so followers never see failed copies for them.
+    function _seeds() internal returns (TokenRegistry.Seed[] memory seeds) {
         FeedEntry[] memory entries =
             abi.decode(vm.parseJson(vm.readFile("./config/robinhood-feeds.json"), ".feeds"), (FeedEntry[]));
-        seeds = new TokenRegistry.Seed[](entries.length);
+        uint256 n;
         for (uint256 i; i < entries.length; i++) {
+            if (_routable(entries[i].symbol)) n++;
+        }
+        seeds = new TokenRegistry.Seed[](n);
+        uint256 j;
+        for (uint256 i; i < entries.length; i++) {
+            if (!_routable(entries[i].symbol)) {
+                console.log("not listed (no route):", entries[i].symbol);
+                continue;
+            }
+            symbols.push(entries[i].symbol);
             require(
                 entries[i].liveStaleness > 0,
                 string.concat("run `pnpm check-feeds --write` for ", entries[i].symbol)
             );
             // casting to 'uint32' is safe because check-feeds caps liveStaleness at one day
             // forge-lint: disable-next-line(unsafe-typecast)
-            seeds[i] = TokenRegistry.Seed(
+            seeds[j++] = TokenRegistry.Seed(
                 entries[i].token, IAggregatorV3(entries[i].feed), uint32(entries[i].liveStaleness)
             );
         }
+    }
+
+    function _symbol(uint256 i) internal view returns (string memory) {
+        return symbols[i];
+    }
+
+    function _routeFile(string memory symbol) internal pure returns (string memory) {
+        return string.concat("./config/routes/", symbol, ".json");
+    }
+
+    /// @dev Listed only if its route exists and both legs are within LIST_MAX_BPS (default 100 = 1%) of Chainlink:
+    /// wider, and the default 1% weekday guard would refuse its copies (most often the sells, in 1%-fee pools),
+    /// leaving followers able to buy but not to follow the leader out.
+    function _routable(string memory symbol) internal view returns (bool) {
+        if (!vm.exists(_routeFile(symbol))) return false;
+        string memory r = vm.readFile(_routeFile(symbol));
+        if (!vm.keyExistsJson(r, ".buyBps") || vm.parseJsonBytes(r, ".sellRoute").length == 0) return false;
+        // casting to 'int256' is safe because a basis-point threshold is tiny
+        // forge-lint: disable-next-line(unsafe-typecast)
+        int256 max = int256(vm.envOr("LIST_MAX_BPS", uint256(100)));
+        int256 b = vm.parseJsonInt(r, ".buyBps");
+        int256 s = vm.parseJsonInt(r, ".sellBps");
+        return b <= max && b >= -max && s <= max && s >= -max;
+    }
+
+    function _routes(string memory symbol) internal view returns (bytes memory, bytes memory) {
+        string memory r = vm.readFile(_routeFile(symbol));
+        return (vm.parseJsonBytes(r, ".buyRoute"), vm.parseJsonBytes(r, ".sellRoute"));
     }
 }

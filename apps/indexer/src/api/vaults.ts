@@ -1,6 +1,9 @@
 import { db } from "ponder:api";
 import { leaderTrade, leaderTransfer, vault, vaultActivity, vaultToken } from "ponder:schema";
-import { desc, inArray } from "ponder";
+import { and, desc, eq, gte, inArray } from "ponder";
+import { trade } from "ponder:schema";
+import { vaults as vaultsCfg } from "../../lib/vaults";
+import { markets } from "../../lib/markets";
 import type { ActivityRow } from "../../../web/src/lib/copy/activity";
 
 const MAX_ROWS = 500;
@@ -103,4 +106,34 @@ export async function vaultActivityFor(addresses: Hex[]): Promise<{ vaults: Vaul
     vaults: vaults.map((v) => ({ address: v.address, leader: v.leader, createdAt: v.createdAt, tx: v.tx, copied: count(v.address, "copied"), skipped: count(v.address, "skipped") + count(v.address, "failed") })),
     rows: rows.slice(0, MAX_ROWS),
   };
+}
+
+/** Seconds per block on the vaults' chain: Base Sepolia's 2 s in dev, Robinhood Chain's from the market sync. */
+const blockTimeSec = () => (vaultsCfg.chain === "baseSepolia" ? 2 : markets.blockTimeSec);
+
+/**
+ * The median time from a leader's trade to the copy over the last `days` days: Copied events' latencyBlocks
+ * times the block time. Null without data, so the app makes no claim.
+ */
+export async function copyLatency(days = 7): Promise<{ medianSeconds: number | null; copies: number }> {
+  const since = Math.floor(Date.now() / 1000) - days * 86_400;
+  const rows = await db
+    .select({ blocks: vaultActivity.latencyBlocks })
+    .from(vaultActivity)
+    .where(and(eq(vaultActivity.kind, "copied"), gte(vaultActivity.time, since)));
+  const v = rows.flatMap((r) => (r.blocks === null ? [] : [r.blocks])).sort((a, b) => a - b);
+  if (v.length === 0) return { medianSeconds: null, copies: 0 };
+  const mid = v.length >> 1;
+  const blocks = v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
+  return { medianSeconds: Math.max(1, Math.round(blocks * blockTimeSec())), copies: v.length };
+}
+
+/** When a leader last traded a Stock Token: copied trades (any chain) or Robinhood Chain swaps, whichever is later. */
+export async function lastLeaderTrade(leader: Hex): Promise<number | null> {
+  const [copied, swapped] = await Promise.all([
+    db.select({ t: leaderTrade.time }).from(leaderTrade).where(eq(leaderTrade.leader, leader)).orderBy(desc(leaderTrade.time)).limit(1),
+    db.select({ t: trade.time }).from(trade).where(eq(trade.trader, leader)).orderBy(desc(trade.time)).limit(1),
+  ]);
+  const t = Math.max(copied[0]?.t ?? 0, swapped[0]?.t ?? 0);
+  return t > 0 ? t : null;
 }

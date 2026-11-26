@@ -63,6 +63,7 @@ export function ActivityPage() {
           <ActivityTable
             rows={rows}
             names={names}
+            filters={Object.fromEntries((vaults.data ?? []).map((v) => [v.address.toLowerCase(), v.rules.minLeaderTradeUsd]))}
             showVault={filter === "all" && (vaults.data?.length ?? 0) > 1 ? vaultName : undefined}
             loading={vaults.isLoading || activity.isLoading}
             error={activity.error ? activity.error.message : null}

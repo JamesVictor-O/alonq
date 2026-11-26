@@ -2,12 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useAccount, useDisconnect, useSwitchChain } from "wagmi";
+import { useAccount, useDisconnect, useReadContract, useSwitchChain } from "wagmi";
 import { useConnectModal } from "@rainbow-me/rainbowkit";
 import { ArrowLeftRight, Check, ChevronDown, Copy, ExternalLink, LogOut } from "lucide-react";
 import { twMerge } from "tailwind-merge";
 import { appChains } from "@/config/chains";
-import { shortAddr } from "@/lib/format";
+import { fmtUsd, shortAddr } from "@/lib/format";
+import { alonq } from "@/config/contracts";
+import { usdgAbi } from "@/config/abis";
 
 const target = appChains[0];
 const explorer = target.blockExplorers?.default.url ?? "";
@@ -28,6 +30,8 @@ export function AccountMenu({ network = true }: { network?: boolean }) {
   const [copied, setCopied] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const wrong = isConnected && chainId !== target.id;
+  // The wallet's USDG on the app chain, next to the address (refreshed with every query invalidation).
+  const usdg = useReadContract({ chainId: target.id, address: alonq.usdg, abi: usdgAbi, functionName: "balanceOf", args: address ? [address] : undefined, query: { enabled: !!address } });
 
   useEffect(() => {
     if (!open) return;
@@ -86,6 +90,11 @@ export function AccountMenu({ network = true }: { network?: boolean }) {
           {address.slice(2, 4).toUpperCase()}
         </span>
         <span className="num hidden text-[15px] sm:inline">{shortAddr(address)}</span>
+        {!wrong && usdg.data !== undefined && (
+          <span className="tabular-nums hidden text-[14px] text-muted md:inline" aria-label={`USDG balance ${fmtUsd(usdg.data)}`}>
+            {fmtUsd(usdg.data)} USDG
+          </span>
+        )}
         <ChevronDown size={18} strokeWidth={1.6} className={twMerge("transition-transform", open && "rotate-180")} />
       </button>
 

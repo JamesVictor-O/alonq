@@ -7,7 +7,7 @@ import { PERIODS, type Period, type Style } from "../../../web/src/lib/traders/t
 import { SORTS, type SortKey } from "../../../web/src/lib/traders/source";
 import { snapshot, untracked } from "./dataset";
 import { lookupEns } from "./ens";
-import { vaultActivityFor } from "./vaults";
+import { copyLatency, lastLeaderTrade, vaultActivityFor } from "./vaults";
 import { markets } from "../../lib/markets";
 
 /**
@@ -109,6 +109,16 @@ app.get("/vaults/activity", async (c) => {
     .slice(0, 50)
     .map((a) => a.toLowerCase() as `0x${string}`);
   return c.json(await vaultActivityFor(list));
+});
+
+/** Median copy latency over the last 7 days, from Copied events. */
+app.get("/vaults/latency", async (c) => c.json(await copyLatency(7)));
+
+/** When a leader last traded a Stock Token (unix seconds), or null. */
+app.get("/leaders/:address/last", async (c) => {
+  const a = c.req.param("address");
+  if (!isAddress(a, { strict: false })) return c.json({ error: "Not an address" }, 400);
+  return c.json({ lastTradeAt: await lastLeaderTrade(a.toLowerCase() as `0x${string}`) });
 });
 
 export default app;

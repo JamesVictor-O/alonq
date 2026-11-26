@@ -64,8 +64,15 @@ export const minUsdOut = (tokensIn: bigint, price: bigint, decimals: number, gua
 /** How far a fill was from the reference, against the follower, in bps (0 when better). */
 export const deviationBps = (reference: bigint, got: bigint) => (reference === 0n || got >= reference ? 0n : ((reference - got) * BPS) / reference);
 
-export type SizingRules = { copyBps: number; maxPerTradeUsd: bigint; maxPerStockBps: number; minTradeUsd: bigint };
-export type BuySkip = "TooSmall" | "PerTradeCap" | "StockLimit" | "NoCash";
+export type SizingRules = {
+  copyBps: number;
+  maxPerTradeUsd: bigint;
+  maxPerStockBps: number;
+  minTradeUsd: bigint;
+  /** Only copy leader buys of at least this much; 0 (or absent) = off. */
+  minLeaderTradeUsd?: bigint;
+};
+export type BuySkip = "LeaderTradeSmall" | "TooSmall" | "PerTradeCap" | "StockLimit" | "NoCash";
 
 /**
  * AlonqVault._buySize: min(leaderUsd × copyBps, maxPerTradeUsd, room under the per-stock cap, cash less the
@@ -76,6 +83,7 @@ export function buySize(
   leaderUsd: bigint,
   vault: { value: bigint; inStock: bigint; cash: bigint; fee?: bigint },
 ): { size: bigint; skip: BuySkip | null } {
+  if (leaderUsd < (r.minLeaderTradeUsd ?? 0n)) return { size: 0n, skip: "LeaderTradeSmall" };
   let size = (leaderUsd * BigInt(r.copyBps)) / BPS;
   if (size < r.minTradeUsd) return { size: 0n, skip: "TooSmall" };
   if (size > r.maxPerTradeUsd) {

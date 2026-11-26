@@ -42,3 +42,7 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
+
+# Playwright (e2e/onboarding.spec.ts)
+/test-results/
+/e2e/shots/

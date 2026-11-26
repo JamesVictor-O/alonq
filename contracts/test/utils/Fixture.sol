@@ -129,7 +129,8 @@ abstract contract Fixture is Test {
             followSells: true,
             maxPerTradeUsd: 25e6,
             stopLossFloorUsd: 0,
-            minTradeUsd: 5e6
+            minTradeUsd: 5e6,
+            minLeaderTradeUsd: 0
         });
     }
 

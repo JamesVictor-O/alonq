@@ -12,6 +12,7 @@ struct Rules {
     uint128 maxPerTradeUsd; // most USDG spent on one copied buy
     uint128 stopLossFloorUsd; // sell everything and stop below this vault value; 0 = off
     uint128 minTradeUsd; // smaller copies are skipped (default $5)
+    uint128 minLeaderTradeUsd; // only copy leader buys of at least this much; 0 = off
 }
 
 /// @notice Active copies buys and sells. SellsOnly ("paused" in the app) stops new buys but still follows
@@ -51,7 +52,8 @@ enum SkipReason {
     Stopped, // the stop-loss fired; the vault no longer copies
     NotListed, // not on the official Stock Token list
     BadPrice, // the feed answered <= 0 or never updated
-    SellsOff // the follower doesn't copy sells
+    SellsOff, // the follower doesn't copy sells
+    LeaderTradeSmall // the leader's buy was under the follower's minLeaderTradeUsd filter
 }
 
 library RulesLib {

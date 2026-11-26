@@ -15,13 +15,14 @@ export const external = {
 
 /** The live dev deployment (contracts/deployments/dev-base-sepolia-lasna.json). Testnet, public. */
 const dev = {
-  vaultFactory: "0x158553460FFb5CAC105e7E225d5Ba1E18Efd27E1",
-  executor: "0xa0208CC0296F82Bff34d629aF81ED7B9cc276eAA",
-  tokenRegistry: "0x68dB5555665E54Ce9eEb2EC79BD972e77217093e",
-  leaderRegistry: "0x754c707ABFA220F5788E8c934df4709a44f4104A",
-  eligibility: "0x8d4c2F0b10af1Ea93702e2E9d2F2c1C8814b260a",
-  config: "0x57584f032D07d8892920779b1De229858Bd498db",
-  usdg: "0x9bb98a92c2642F653B220b4F2b854d9ba333A7F5",
+  vaultFactory: "0x2Abad8b8D3D0714F670FBA40276E3B5375d2f7B9",
+  executor: "0x7A89366a3eB79c1cae9Fd6E2bb7CbF69F31C6a92",
+  tokenRegistry: "0xD3672C737824998d0087075a39592E84B4FE4F75",
+  leaderRegistry: "0x17c9D44a3170a1fB921C19C8309C83f58C17716E",
+  eligibility: "0x02e5072aB4522fB32c12624f2CC9D40E8b49ba5d",
+  config: "0xF9ddB7Dc594f349f47C13D8b5DE484f8463714c9",
+  usdg: "0x96F7BA8E912840D9eB2f0b813A2aC02A2f45F7C6",
+  reactive: "0x51dc09F54B39cb69AD2F5a660d9819E7FCc2c8fd",
 } as const satisfies Record<string, Address>;
 
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
@@ -36,4 +37,6 @@ export const alonq = {
   eligibility: env(process.env.NEXT_PUBLIC_ELIGIBILITY, isDev ? dev.eligibility : ZERO),
   config: env(process.env.NEXT_PUBLIC_ALONQ_CONFIG, isDev ? dev.config : ZERO),
   usdg: env(process.env.NEXT_PUBLIC_USDG, isDev ? dev.usdg : external.robinhoodUsdg),
+  /** AlonqReactive on Reactive Network (Lasna in dev): read for the owner's funding banner. */
+  reactive: env(process.env.NEXT_PUBLIC_REACTIVE, isDev ? dev.reactive : ZERO),
 };
