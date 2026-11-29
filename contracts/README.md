@@ -16,5 +16,22 @@ forge build
 forge test -vvv
 ```
 
-Core copy logic (sizing, price band, swaps, stop-loss, batch continuation) is marked `TODO(core)`.
-See the PRD, sections 9 to 11.
+Fork tests against Robinhood mainnet run when `ROBINHOOD_RPC` is set:
+`ROBINHOOD_RPC=https://rpc.mainnet.chain.robinhood.com forge test --match-path "test/fork/*" -vv`.
+
+**Trade identification.** `AlonqReactive` treats a Stock Token `Transfer` between a followed leader and an
+allowlisted venue (v4 PoolManager, Universal Router) as a trade. A replay of real Robinhood Chain transactions
+found gaps:
+- liquidity changes look like trades;
+- routers outside the allowlist are missed;
+- a refunding router over-sizes the copy;
+- the executor doesn't stop an origin log being copied twice.
+
+The planned fix and the measurements are in [Trade identification](../README.md#trade-identification) in the
+main README.
+
+**Sell copies.** A sell's fraction (`amount / leaderPositionBefore`) is fixed in `AlonqReactive` when the
+trade is detected, from its record of the leader's position. The executor seeds that record with
+`LeaderPosition` events when a leader gets their first follower, and `syncLeader` resyncs it. Each vault
+carries `owed[token]`, the sells it couldn't complete yet, and `maintain()` (the cron sweep) retries them.
+`test/SellDivergence.t.sol` covers the divergent histories.
