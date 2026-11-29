@@ -56,6 +56,10 @@ contract AlonqVault is ReentrancyGuard {
     uint256 public netDeposits;
     bool private initialized;
     EnumerableSet.AddressSet internal held;
+    /// @notice Tokens still to sell to match the leader: what earlier copied sells couldn't sell (guard,
+    /// stale price, under the minimum). The next sell of that token, or the cron sweep (`maintain`), sells
+    /// it. The rest of the position (balance − owed) is what follows the leader's next sell.
+    mapping(address token => uint256) public owed;
 
     /// @notice The price a copy is checked against, and which guard applies.
     struct Px {
@@ -63,6 +67,16 @@ contract AlonqVault is ReentrancyGuard {
         uint8 decimals;
         GuardMode mode;
         uint16 guardBps;
+    }
+
+    /// @dev One attempt to sell what's owed in a token.
+    struct Sale {
+        SkipReason why; // None: sold
+        uint256 amount; // tokens sold
+        uint256 out; // USDG received
+        Px px;
+        uint256 deviation; // PriceGuard skips: how far the pool was from the feed
+        bool emptied; // the vault holds none of it now
     }
 
     event Initialized(address indexed owner, address indexed leader, uint256 deposit);
@@ -101,6 +115,10 @@ contract AlonqVault is ReentrancyGuard {
         bytes32 originTx
     );
     event StopLossTriggered(uint256 value, uint256 floor);
+    /// @notice A sell left `amount` of `token` still to sell (0 once it's done).
+    event SellOwed(address indexed token, uint256 amount);
+    /// @notice The sweep sold tokens an earlier copied sell couldn't.
+    event SellCaughtUp(address indexed token, uint256 tokenAmount, uint256 usdgAmount, uint256 feedPrice);
     event FeeCharged(uint256 indexed tradeId, address indexed recipient, uint256 amount);
 
     error NotOwner();
@@ -155,6 +173,14 @@ contract AlonqVault is ReentrancyGuard {
     /// capped per-copy fee (AlonqConfig.MAX_FEE) and closeAndWithdraw (also to the owner).
     function withdraw(IERC20 token, uint256 amount) external onlyOwner nonReentrant {
         if (address(token) == address(USDG)) netDeposits = amount > netDeposits ? 0 : netDeposits - amount;
+        uint256 o = owed[address(token)];
+        if (o > 0) {
+            // What's still owed shrinks with the position: the owner took the same share of both.
+            uint256 bal = token.balanceOf(address(this));
+            o = amount >= bal ? 0 : o * (bal - amount) / bal;
+            owed[address(token)] = o;
+            emit SellOwed(address(token), o);
+        }
         token.safeTransfer(owner, amount);
         if (held.contains(address(token)) && token.balanceOf(address(this)) == 0) {
             held.remove(address(token));
@@ -179,6 +205,7 @@ contract AlonqVault is ReentrancyGuard {
                 }
             }
             held.remove(tokens[i]);
+            delete owed[tokens[i]];
         }
         uint256 out = USDG.balanceOf(address(this));
         netDeposits = 0;
@@ -231,6 +258,25 @@ contract AlonqVault is ReentrancyGuard {
     /// only when the vault is below its floor, and only into USDG held here. Retries unsold positions.
     function checkStop() external onlyExecutor nonReentrant returns (bool) {
         return _checkStopLoss();
+    }
+
+    /// @notice The cron sweep: the stop-loss, then one retry of a sell still owed (see `owed`), so a refused
+    /// exit doesn't leave the follower holding what the leader sold. At most one swap per call.
+    function maintain() external onlyExecutor nonReentrant returns (bool) {
+        if (_checkStopLoss()) return true;
+        if (mode == Mode.Paused || !_rules.followSells) return false;
+        uint256 n = held.length();
+        for (uint256 i; i < n; i++) {
+            address token = held.at(i);
+            if (owed[token] == 0) continue;
+            Sale memory s = _sellOwed(token);
+            if (s.why == SkipReason.None) {
+                emit SellCaughtUp(token, s.amount, s.out, s.px.price);
+                if (s.emptied) held.remove(token);
+            }
+            if (s.why != SkipReason.TooSmall) break; // one swap attempt per call
+        }
+        return false;
     }
 
     // ============================================================================================ views
@@ -316,31 +362,59 @@ contract AlonqVault is ReentrancyGuard {
         if (mode == Mode.Paused) return _skip(t, SkipReason.Paused);
         if (!_rules.followSells) return _skip(t, SkipReason.SellsOff);
         uint256 bal = IERC20(t.token).balanceOf(address(this));
-        if (bal == 0) return _skip(t, SkipReason.NotHeld);
-        (SkipReason why, Px memory px) = _price(t.token, false);
-        if (why != SkipReason.None) return _skip(t, why);
-
-        // The same share of the position the leader sold. Raw balances: a uiMultiplier change moves the
-        // displayed shares, not these amounts, so the fraction is unaffected.
-        if (fractionWad > WAD) fractionWad = WAD;
-        uint256 amount = bal * fractionWad / WAD;
-        uint256 min = _rules.minTradeUsd;
-        if (PriceGuard.value(bal - amount, px.price, px.decimals) < min) {
-            amount = bal; // don't leave dust under the minimum trade
-        } else if (PriceGuard.value(amount, px.price, px.decimals) < min) {
-            return _skip(t, SkipReason.TooSmall);
+        if (bal == 0) {
+            delete owed[t.token];
+            return _skip(t, SkipReason.NotHeld);
         }
 
-        uint256 minOut = PriceGuard.minUsdOut(amount, px.price, px.decimals, px.guardBps);
-        uint256 refOut = PriceGuard.minUsdOut(amount, px.price, px.decimals, 0);
-        (bool ok, uint256 out, SkipReason failed, uint256 deviation) =
-            _swap(false, t.token, amount, minOut, refOut);
-        if (!ok) return _skipGuard(t, failed, px, deviation);
+        // The same share of the position the leader sold, of the part still in step with the leader, on top
+        // of anything earlier sells couldn't sell. Raw balances: a uiMultiplier change moves the displayed
+        // shares, not these amounts, so the fraction is unaffected.
+        if (fractionWad > WAD) fractionWad = WAD;
+        uint256 o = owed[t.token];
+        if (o > bal) o = bal;
+        o += (bal - o) * fractionWad / WAD;
+        owed[t.token] = o;
 
-        if (IERC20(t.token).balanceOf(address(this)) == 0) held.remove(t.token);
+        Sale memory s = _sellOwed(t.token);
+        if (s.why != SkipReason.None) {
+            emit SellOwed(t.token, o);
+            if (s.why == SkipReason.PriceGuard || s.why == SkipReason.ExecutionFailed) {
+                return _skipGuard(t, s.why, s.px, s.deviation);
+            }
+            return _skip(t, s.why);
+        }
+        if (s.emptied) held.remove(t.token);
         _fee(t.tradeId);
-        _copied(t, out, amount, px);
+        _copied(t, s.out, s.amount, s.px);
         return Outcome.Copied;
+    }
+
+    /// @dev Sell what's owed in `token` within the guard: all of it when what would be left is worth less
+    /// than the minimum trade, nothing (TooSmall, still owed) when what's owed is. Clears `owed` on success.
+    function _sellOwed(address token) internal returns (Sale memory s) {
+        uint256 bal = IERC20(token).balanceOf(address(this));
+        uint256 amount = owed[token];
+        if (amount > bal) amount = bal;
+        (s.why, s.px) = _price(token, false);
+        if (s.why != SkipReason.None) return s;
+
+        uint256 min = _rules.minTradeUsd;
+        if (PriceGuard.value(bal - amount, s.px.price, s.px.decimals) < min) {
+            amount = bal; // don't leave dust under the minimum trade
+        } else if (PriceGuard.value(amount, s.px.price, s.px.decimals) < min) {
+            s.why = SkipReason.TooSmall;
+            return s;
+        }
+
+        uint256 minOut = PriceGuard.minUsdOut(amount, s.px.price, s.px.decimals, s.px.guardBps);
+        uint256 refOut = PriceGuard.minUsdOut(amount, s.px.price, s.px.decimals, 0);
+        bool ok;
+        (ok, s.out, s.why, s.deviation) = _swap(false, token, amount, minOut, refOut);
+        if (!ok) return s;
+        s.amount = amount;
+        delete owed[token];
+        s.emptied = IERC20(token).balanceOf(address(this)) == 0;
     }
 
     /// @dev Sequencer, listing, corporate action, a sane answer, then LIVE / HELD / stale by the calendar and
@@ -431,6 +505,7 @@ contract AlonqVault is ReentrancyGuard {
         uint256 minOut = PriceGuard.minUsdOut(bal, px.price, px.decimals, px.guardBps);
         (bool ok, uint256 out,,) = _swap(false, token, bal, minOut, 0);
         if (!ok) return false;
+        delete owed[token];
         emit Copied(0, leader, token, false, out, bal, px.price, px.mode, 0, bytes32(0));
         return true;
     }

@@ -12,7 +12,8 @@ import { LeaderTrade } from "./libraries/AlonqTypes.sol";
 /// subscriptions on the origin chain: ERC-20 Transfer from ANY contract with the leader as sender (topic1)
 /// or as receiver (topic2). In react() it keeps only allowlisted Stock Tokens and classifies by counterparty:
 /// tokens arriving FROM an allowlisted venue are a BUY, tokens sent TO one are a SELL, anything else is a
-/// plain transfer (logged, never copied). A trade fans out as parallel callbacks to AlonqExecutor, one per
+/// plain transfer (logged, never copied). Every transfer also updates its record of the leader's position, so
+/// a sell's fraction is fixed at detection (see `positionOf`). A trade fans out as parallel callbacks to AlonqExecutor, one per
 /// batch of followers, each sized for its batch.
 /// @dev Any debt on this contract (REACT) or on the executor (destination ETH) stops execution: see
 /// `funding()` and scripts/check-reactive-funding.ts.
@@ -23,9 +24,12 @@ contract AlonqReactive is AbstractReactive {
     uint256 internal constant SWEEP_PENDING_TOPIC = uint256(keccak256("SweepPending(uint256)"));
     uint256 internal constant FOLLOWER_COUNT_TOPIC =
         uint256(keccak256("FollowerCountChanged(address,uint256)"));
+    uint256 internal constant LEADER_POSITION_TOPIC =
+        uint256(keccak256("LeaderPosition(address,address,uint256)"));
+    uint256 internal constant WAD = 1e18;
 
     string internal constant ON_TRADE =
-        "onLeaderTrade(address,(uint256,address,address,bool,uint256,bytes32,uint256),uint256,uint256,uint256)";
+        "onLeaderTrade(address,(uint256,address,address,bool,uint256,bytes32,uint256,uint256),uint256,uint256,uint256)";
     string internal constant ON_SWEEP = "onCronSweep(address,uint256)";
 
     /// @notice Most parallel callbacks one react() requests (keeps react() under Reactive's 900k gas cap);
@@ -55,6 +59,17 @@ contract AlonqReactive is AbstractReactive {
     mapping(uint256 => LeaderTrade) internal trades;
     uint256 public tradeId;
 
+    /// @dev A leader's balance of one Stock Token as this contract has followed it. Entries written before
+    /// the leader's current subscription (an older epoch) count as zero.
+    struct Position {
+        uint192 amount;
+        uint64 epoch;
+    }
+
+    /// @notice Bumped each time a leader gets a first follower (and is subscribed again).
+    mapping(address leader => uint64) public epochOf;
+    mapping(address leader => mapping(address token => Position)) internal _positions;
+
     event TradeDetected(
         uint256 indexed tradeId,
         address indexed leader,
@@ -62,8 +77,11 @@ contract AlonqReactive is AbstractReactive {
         bool isBuy,
         uint256 amount,
         bytes32 originTx,
-        uint256 originBlock
+        uint256 originBlock,
+        uint256 fraction
     );
+    /// @notice The executor's snapshot of a leader's balance replaced this contract's record of it.
+    event PositionSet(address indexed leader, address indexed token, uint256 amount);
     /// @notice A leader's Stock Token moved without a venue on the other side: shown, never copied.
     event TransferIgnored(
         address indexed leader,
@@ -111,6 +129,7 @@ contract AlonqReactive is AbstractReactive {
         _sub(executor, BATCH_PENDING_TOPIC);
         _sub(executor, SWEEP_PENDING_TOPIC);
         _sub(executor, FOLLOWER_COUNT_TOPIC);
+        _sub(executor, LEADER_POSITION_TOPIC);
         if (cronSource != address(0)) {
             SYSTEM.subscribe(
                 block.chainid, cronSource, cronTopic, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE
@@ -132,6 +151,12 @@ contract AlonqReactive is AbstractReactive {
         } else if (log_.contractAddress == EXECUTOR) {
             if (t0 == FOLLOWER_COUNT_TOPIC) {
                 _onFollowers(address(uint160(log_.topic1)), abi.decode(log_.data, (uint256)));
+            } else if (t0 == LEADER_POSITION_TOPIC) {
+                _setPosition(
+                    address(uint160(log_.topic1)),
+                    address(uint160(log_.topic2)),
+                    abi.decode(log_.data, (uint256))
+                );
             } else if (t0 == BATCH_PENDING_TOPIC) {
                 uint256 next = abi.decode(log_.data, (uint256));
                 LeaderTrade memory t = trades[log_.topic1];
@@ -165,38 +190,72 @@ contract AlonqReactive is AbstractReactive {
     }
 
     function _onTransfer(LogRecord calldata log_) internal {
-        (uint8 kind, address leader, address counterparty) =
-            classify(log_.contractAddress, address(uint160(log_.topic1)), address(uint160(log_.topic2)));
+        address token = log_.contractAddress;
+        address from = address(uint160(log_.topic1));
+        address to = address(uint160(log_.topic2));
+        (uint8 kind, address leader, address counterparty) = classify(token, from, to);
         if (kind == 0) return;
+        uint256 amount = abi.decode(log_.data, (uint256));
+
+        // The fraction a sell takes is fixed here, against the position just before it. Reading the
+        // leader's balance when the callback runs instead would count every later move (another sell, a
+        // buy-back, a wallet move) as part of this one, and batches that run at different times would
+        // disagree. Unknown (the record is short of the amount): 0, and the executor falls back.
+        uint256 fraction;
+        if (kind == 2) {
+            uint256 before = positionOf(from, token);
+            if (amount > 0 && before >= amount) fraction = amount * WAD / before;
+        }
+        if (followerCount[from] > 0) _move(from, token, amount, false);
+        if (followerCount[to] > 0) _move(to, token, amount, true);
+
         if (kind == 3) {
-            emit TransferIgnored(
-                leader,
-                log_.contractAddress,
-                counterparty,
-                abi.decode(log_.data, (uint256)),
-                leader == address(uint160(log_.topic2)),
-                bytes32(log_.txHash)
-            );
+            emit TransferIgnored(leader, token, counterparty, amount, leader == to, bytes32(log_.txHash));
             return;
         }
         _trade(
             LeaderTrade({
                 tradeId: ++tradeId,
                 leader: leader,
-                token: log_.contractAddress,
+                token: token,
                 isBuy: kind == 1,
-                amount: abi.decode(log_.data, (uint256)),
+                amount: amount,
                 originTx: bytes32(log_.txHash),
-                originBlock: log_.blockNumber
+                originBlock: log_.blockNumber,
+                fraction: fraction
             })
         );
+    }
+
+    /// @dev Apply one transfer to a leader's recorded position (never below zero).
+    function _move(address leader, address token, uint256 amount, bool received) internal {
+        uint256 cur = positionOf(leader, token);
+        uint256 next = received ? cur + amount : (cur > amount ? cur - amount : 0);
+        _write(leader, token, next);
+    }
+
+    /// @dev The executor's snapshot replaces the record. Logs arrive in chain order, so a snapshot already
+    /// includes every transfer before it and none after it.
+    function _setPosition(address leader, address token, uint256 amount) internal {
+        if (followerCount[leader] == 0) return;
+        _write(leader, token, amount);
+        emit PositionSet(leader, token, amount);
+    }
+
+    function _write(address leader, address token, uint256 amount) internal {
+        if (amount > type(uint192).max) amount = type(uint192).max;
+        // casting to 'uint192' is safe because of the clamp above
+        // forge-lint: disable-next-line(unsafe-typecast)
+        _positions[leader][token] = Position(uint192(amount), epochOf[leader]);
     }
 
     /// @dev Record the trade and request one callback per batch, all now, so the last follower isn't a
     /// round trip behind.
     function _trade(LeaderTrade memory t) internal {
         trades[t.tradeId] = t;
-        emit TradeDetected(t.tradeId, t.leader, t.token, t.isBuy, t.amount, t.originTx, t.originBlock);
+        emit TradeDetected(
+            t.tradeId, t.leader, t.token, t.isBuy, t.amount, t.originTx, t.originBlock, t.fraction
+        );
         uint256 count = followerCount[t.leader];
         uint256 b = batchSize;
         uint256 batches = (count + b - 1) / b;
@@ -238,6 +297,7 @@ contract AlonqReactive is AbstractReactive {
         uint256 prev = followerCount[leader];
         followerCount[leader] = count;
         if (prev == 0 && count > 0) {
+            epochOf[leader]++; // forget positions from an earlier subscription; the executor re-snapshots
             _subLeader(leader, true);
             emit LeaderSubscribed(leader);
         } else if (prev > 0 && count == 0) {
@@ -310,6 +370,13 @@ contract AlonqReactive is AbstractReactive {
 
     function trade(uint256 id) external view returns (LeaderTrade memory) {
         return trades[id];
+    }
+
+    /// @notice A followed leader's balance of `token` as this contract has followed it: the executor's
+    /// snapshot when they got their first follower (or a later resync), plus every transfer seen since.
+    function positionOf(address leader, address token) public view returns (uint256) {
+        Position memory p = _positions[leader][token];
+        return p.epoch == epochOf[leader] ? p.amount : 0;
     }
 
     function _setToken(address token, bool allowed) internal {
