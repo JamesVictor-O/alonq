@@ -88,14 +88,14 @@ export function VaultPage({ address }: { address: Address }) {
 
   return (
     <div className="mx-auto flex max-w-[1180px] flex-col gap-6">
-      <nav aria-label="Breadcrumb" className="-mb-2 flex items-center gap-2 text-[14px] text-muted">
+      <nav data-anim="head" aria-label="Breadcrumb" className="-mb-2 flex items-center gap-2 text-[14px] text-muted">
         <Link href="/app/portfolio" className="underline-offset-4 hover:text-forest hover:underline">
           Portfolio
         </Link>
         <span aria-hidden="true">/</span> <span className="text-forest">Vault copying {leaderName}</span>
       </nav>
 
-      <header className="flex flex-wrap items-start gap-4 rounded-[24px] bg-card p-5 sm:p-7">
+      <header data-anim="card" className="flex flex-wrap items-start gap-4 rounded-[24px] bg-card p-5 sm:p-7">
         <LeaderTile vault={{ leader: leaderAddress, leaderName }} className="size-14 text-[22px]" />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-3">
@@ -231,7 +231,7 @@ const isWeekend = () => weekendClosed(Math.floor(Date.now() / 1000));
 
 function Num({ label, tone, children }: { label: string; tone?: string; children: ReactNode }) {
   return (
-    <div className="min-w-0 rounded-[20px] bg-card p-5">
+    <div data-anim="card" className="min-w-0 rounded-[20px] bg-card p-5">
       <p className="m-0 mb-2 text-[13.5px] text-muted">{label}</p>
       <div className={twMerge("tabular-nums text-[24px] font-semibold leading-tight tracking-[-0.01em]", tone)}>{children}</div>
     </div>
@@ -240,7 +240,7 @@ function Num({ label, tone, children }: { label: string; tone?: string; children
 
 function Card({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
   return (
-    <section className="rounded-[24px] bg-card p-5 sm:p-7">
+    <section data-anim="card" className="rounded-[24px] bg-card p-5 sm:p-7">
       <div className="mb-4 flex items-center justify-between gap-3">
         <h2 className="m-0 text-[19px] font-semibold">{title}</h2>
         {aside}
@@ -260,7 +260,7 @@ function Actions({ vault: v, leaderName, onChanged }: { vault: VaultView; leader
   const paused = v.mode !== 0;
 
   return (
-    <section className="rounded-[24px] bg-card p-5 sm:p-7">
+    <section data-anim="card" className="rounded-[24px] bg-card p-5 sm:p-7">
       <h2 className="m-0 mb-4 text-[19px] font-semibold">Manage</h2>
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" onClick={() => setAdding((a) => !a)} aria-expanded={adding} className={secondaryBtn}>

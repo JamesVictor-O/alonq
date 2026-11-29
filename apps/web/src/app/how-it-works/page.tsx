@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { HowItWorks } from "@/components/how/how-it-works";
+import { TransitionReady } from "@/components/transition/transition-provider";
 
 export const metadata: Metadata = {
   title: "How it works",
@@ -7,5 +8,10 @@ export const metadata: Metadata = {
 };
 
 export default function HowItWorksPage() {
-  return <HowItWorks />;
+  return (
+    <>
+      <TransitionReady />
+      <HowItWorks />
+    </>
+  );
 }

@@ -20,7 +20,7 @@ export function HoldingsTable({ vault: v }: { vault: VaultView }) {
       </thead>
       <tbody>
         {v.positions.map((p) => (
-          <tr key={p.token} className="border-t border-hairline">
+          <tr key={p.token} data-anim="row" className="border-t border-hairline">
             <td className="py-3 font-semibold">
               {p.symbol}
               {p.mode === "held" && <span className="ml-2 text-[12px] font-normal text-muted">last real price</span>}
@@ -31,7 +31,7 @@ export function HoldingsTable({ vault: v }: { vault: VaultView }) {
             <td className="tabular-nums py-3 text-right">{fmtUsd(p.value)}</td>
           </tr>
         ))}
-        <tr className="border-t border-hairline">
+        <tr data-anim="row" className="border-t border-hairline">
           <td className="py-3 font-semibold">
             USDG <span className="ml-1 text-[12px] font-normal text-muted">cash</span>
           </td>

@@ -14,12 +14,15 @@ const day = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", t
 
 /**
  * The leader's PnL against a simulated copier's, from the start of the period. Two flat lines in two brand
- * colours, no fills; the lines draw in when the data changes.
+ * colours, no fills; the lines draw in on a page's first visit and when the period changes.
  */
 export function EquityChart({ points, label }: { points: CurvePoint[]; label: string }) {
   const ref = useRef<SVGSVGElement>(null);
+  const mounted = useRef(false);
   useGSAP(
     () => {
+      // The first draw belongs to the page's entry (data-anim="line"); this redraws when the period changes.
+      if (!mounted.current) return void (mounted.current = true);
       if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       gsap.fromTo("[data-line]", { drawSVG: "0%" }, { drawSVG: "100%", duration: 1.1, ease: "alonq", stagger: 0.15 });
     },
@@ -55,8 +58,8 @@ export function EquityChart({ points, label }: { points: CurvePoint[]; label: st
       <text x={W - PAD.r} y={H - 6} textAnchor="end" className="fill-muted font-mono text-[11px]">
         {day.format(new Date(t1 * 1000))}
       </text>
-      <polyline data-line points={line("copier")} fill="none" stroke="var(--color-plum)" strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" />
-      <polyline data-line points={line("leader")} fill="none" stroke="var(--color-forest)" strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" />
+      <polyline data-line data-anim="line" points={line("copier")} fill="none" stroke="var(--color-plum)" strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" />
+      <polyline data-line data-anim="line" points={line("leader")} fill="none" stroke="var(--color-forest)" strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" />
     </svg>
   );
 }

@@ -12,7 +12,7 @@ export function VaultCard({ vault: v }: { vault: VaultView }) {
   const { pnl, pct } = pnlOf(v);
   const href = `/vaults/${v.address}`;
   return (
-    <article className="rounded-[24px] bg-card p-5 sm:p-7">
+    <article data-anim="card" className="rounded-[24px] bg-card p-5 sm:p-7">
       <header className="flex flex-wrap items-start gap-4">
         <LeaderTile vault={v} />
         <div className="min-w-0 flex-1">
@@ -29,7 +29,7 @@ export function VaultCard({ vault: v }: { vault: VaultView }) {
           </p>
         </div>
         <div className="text-right">
-          <div className="tabular-nums text-[28px] font-semibold leading-tight tracking-[-0.01em]">{fmtUsd(v.value)}</div>
+          <div data-count="" className="tabular-nums text-[28px] font-semibold leading-tight tracking-[-0.01em]">{fmtUsd(v.value)}</div>
           {v.netDeposits > 0n && (
             <div className={twMerge("tabular-nums mt-1 text-[13px] font-medium", pnl < 0n ? "text-persimmon-ink" : "text-up")}>
               {pnl < 0n ? "−" : "+"}

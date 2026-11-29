@@ -25,7 +25,7 @@ export function StartHere({ traders }: { traders: Trader[] }) {
       <p className="m-0 mb-5 text-[15px] text-body">Three established traders with the best Copy fit and at least 60 days of history.</p>
       <ol className="m-0 grid list-none gap-4 p-0 md:grid-cols-3">
         {traders.map((t) => (
-          <li key={t.address} className="flex flex-col rounded-[24px] bg-card p-6">
+          <li key={t.address} data-anim="card" className="flex flex-col rounded-[24px] bg-card p-6">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <Link href={profileHref(t.address)} className="text-[19px] font-semibold leading-tight underline-offset-4 hover:underline">

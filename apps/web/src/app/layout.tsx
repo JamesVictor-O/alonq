@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { display, sans, mono } from "@/lib/fonts";
 import { Providers } from "@/components/providers";
+import { TransitionProvider } from "@/components/transition/transition-provider";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -18,7 +19,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${display.variable} ${sans.variable} ${mono.variable} h-full`}>
       <body className="min-h-full bg-cream text-forest">
-        <Providers>{children}</Providers>
+        <Providers>
+          <TransitionProvider>{children}</TransitionProvider>
+        </Providers>
       </body>
     </html>
   );

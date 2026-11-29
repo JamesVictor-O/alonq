@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useAccount, useSwitchChain } from "wagmi";
 import { useConnectModal } from "@rainbow-me/rainbowkit";
 import { X } from "lucide-react";
@@ -9,6 +9,7 @@ import { appChains } from "@/config/chains";
 import { Sidebar } from "./sidebar";
 import { Topbar } from "./topbar";
 import { FundingBanner } from "./funding-banner";
+import { PageMotion } from "@/components/transition/dashboard-motion";
 
 const target = appChains[0];
 const noSubscribe = () => () => {};
@@ -19,6 +20,7 @@ const noSubscribe = () => () => {};
  */
 export function AppShell({ children }: { children: ReactNode }) {
   const [menu, setMenu] = useState(false);
+  const main = useRef<HTMLElement>(null);
 
   return (
     <div className="min-h-screen bg-canvas font-sans text-forest">
@@ -38,7 +40,10 @@ export function AppShell({ children }: { children: ReactNode }) {
       )}
       <div className="lg:pl-[280px]">
         <Topbar onMenu={() => setMenu(true)} />
-        <main className="px-4 pb-16 pt-6 sm:px-8 lg:px-10">{children}</main>
+        <main ref={main} data-transition-main="" className="px-4 pb-16 pt-6 sm:px-8 lg:px-10">
+          {children}
+        </main>
+        <PageMotion main={main} />
       </div>
     </div>
   );

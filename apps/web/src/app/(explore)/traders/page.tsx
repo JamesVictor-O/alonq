@@ -28,11 +28,11 @@ export default function TradersPage({ searchParams }: { searchParams: Promise<Se
   return (
     <div className="mx-auto max-w-[1180px]">
       <div className="mb-7">
-        <div className="flex flex-wrap items-center gap-3">
+        <div data-anim="head" className="flex flex-wrap items-center gap-3">
           <h1 className="m-0 text-[30px] font-semibold tracking-[-0.015em]">Find a trader to follow</h1>
           <DemoLabel />
         </div>
-        <p className="m-0 mt-1 max-w-[62ch] text-[15px] text-muted">
+        <p data-anim="head" className="m-0 mt-1 max-w-[62ch] text-[15px] text-muted">
           Ranked by how well each one copies: what a vault a second behind them would have made, how deep they fall
           and how long they hold.
         </p>
@@ -91,7 +91,7 @@ async function Board({ searchParams }: { searchParams: Promise<SearchParams> }) 
         <StatCard icon={Users} label="Traders ranked" value={count(best.total)} note={PERIOD_WORDS[p.period]} />
         <StatCard icon={Gauge} label="Best Copy fit" value={top ? `${top.copyFit}` : "—"} note={top?.name} />
         <StatCard icon={ChartCandlestick} label="Stocks traded" value={count(source.tickers().length)} note="Robinhood Stock Tokens" />
-        <StatCard icon={Clock} label="Data updated" value={ago(source.asOf)} note={source.live ? "Robinhood Chain" : "Demo data"} />
+        <StatCard icon={Clock} label="Data updated" value={ago(source.asOf)} note={source.live ? "Robinhood Chain" : "Demo data"} count={false} />
       </section>
       <StartHere traders={suggestions} />
       <section aria-labelledby="board-title">

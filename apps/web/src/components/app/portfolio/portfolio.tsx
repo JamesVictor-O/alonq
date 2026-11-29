@@ -56,14 +56,17 @@ export function Portfolio() {
   return (
     <div className="mx-auto max-w-[1180px]">
       <div className="mb-7">
-        <h1 className="m-0 text-[30px] font-semibold tracking-[-0.015em]">Portfolio</h1>
-        <p className="m-0 mt-1 text-[15px] text-muted">Everything your vaults hold, together.</p>
+        <h1 data-anim="head" className="m-0 text-[30px] font-semibold tracking-[-0.015em]">Portfolio</h1>
+        <p data-anim="head" className="m-0 mt-1 text-[15px] text-muted">Everything your vaults hold, together.</p>
       </div>
+
+      {/* The stat row stays put while the vaults load: placeholders first, then the numbers count up in place. */}
+      {(isLoading || (data && data.length > 0)) && <Stats vaults={data} />}
 
       {isLoading && <div className="h-40 animate-pulse rounded-[24px] bg-card" />}
 
       {data && data.length === 0 && (
-        <section className="flex flex-col items-center rounded-[24px] bg-card px-6 py-16 text-center">
+        <section data-anim="card" className="flex flex-col items-center rounded-[24px] bg-card px-6 py-16 text-center">
           <Mark className="mb-6 h-16 w-auto" />
           <h2 className="m-0 mb-2 text-[22px] font-semibold">Nothing here yet</h2>
           <p className="m-0 mb-8 max-w-[46ch] text-[15px] leading-relaxed text-muted">
@@ -80,13 +83,36 @@ export function Portfolio() {
   );
 }
 
-function Body({ vaults }: { vaults: VaultView[] }) {
+/** Totals across vaults. Vault value is the contract's own sum; allocation uses it as the whole so shares add up with cash. */
+function sums(vaults: VaultView[]) {
   const t = totals(vaults);
   const cash = vaults.reduce((a, v) => a + v.cash, 0n);
   const list = holdings(vaults);
   const invested = list.reduce((a, h) => a + h.value, 0n);
-  // Vault value is the contract's own sum; allocation uses it as the whole so shares add up with cash.
-  const whole = t.value > 0n ? t.value : invested + cash;
+  return { t, cash, list, invested, whole: t.value > 0n ? t.value : invested + cash };
+}
+
+/** The four numbers; null values (placeholders) while the vaults load. */
+function Stats({ vaults }: { vaults: VaultView[] | undefined }) {
+  const s = vaults ? sums(vaults) : null;
+  return (
+    <section className="mb-8 grid grid-cols-2 gap-4 xl:grid-cols-4">
+      <StatCard icon={Wallet} label="Total value" value={s ? fmtUsd(s.t.value) : null} />
+      <StatCard icon={ChartPie} label="In stocks" value={s ? fmtUsd(s.invested) : null} note={s ? `${pctText(share(s.invested, s.whole))} of your portfolio` : null} />
+      <StatCard icon={Banknote} label="Cash" value={s ? fmtUsd(s.cash) : null} note="USDG waiting for the next copied buy" />
+      <StatCard
+        icon={TrendingUp}
+        label="Profit"
+        value={s ? signedUsd(s.t.pnl) : null}
+        delta={s && s.t.deposits > 0n ? s.t.pct : undefined}
+        note={s ? `On ${fmtUsd(s.t.deposits)} deposited` : null}
+      />
+    </section>
+  );
+}
+
+function Body({ vaults }: { vaults: VaultView[] }) {
+  const { cash, list, whole } = sums(vaults);
 
   const top = list.slice(0, SWATCHES.length);
   const rest = list.slice(SWATCHES.length).reduce((a, h) => a + h.value, 0n);
@@ -100,14 +126,7 @@ function Body({ vaults }: { vaults: VaultView[] }) {
 
   return (
     <>
-      <section className="mb-8 grid grid-cols-2 gap-4 xl:grid-cols-4">
-        <StatCard icon={Wallet} label="Total value" value={fmtUsd(t.value)} />
-        <StatCard icon={ChartPie} label="In stocks" value={fmtUsd(invested)} note={`${pctText(share(invested, whole))} of your portfolio`} />
-        <StatCard icon={Banknote} label="Cash" value={fmtUsd(cash)} note="USDG waiting for the next copied buy" />
-        <StatCard icon={TrendingUp} label="Profit" value={signedUsd(t.pnl)} delta={t.deposits > 0n ? t.pct : undefined} note={`On ${fmtUsd(t.deposits)} deposited`} />
-      </section>
-
-      <section className="mb-8 rounded-[24px] bg-card p-5 sm:p-7">
+      <section data-anim="card" className="mb-8 rounded-[24px] bg-card p-5 sm:p-7">
         <h2 className="m-0 mb-5 text-[19px] font-semibold">Allocation</h2>
         {segments.length === 0 ? (
           <p className="m-0 text-[15px] text-muted">Nothing deposited right now.</p>
@@ -115,7 +134,7 @@ function Body({ vaults }: { vaults: VaultView[] }) {
           <>
             <div className="flex h-4 w-full gap-[3px] overflow-hidden rounded-full" role="img" aria-label="Allocation by asset">
               {segments.map((s) => (
-                <span key={s.key} className={twMerge("h-full min-w-[3px] first:rounded-l-full last:rounded-r-full", s.cls)} style={{ flexGrow: Number(s.value) }} />
+                <span key={s.key} data-anim="seg" className={twMerge("h-full min-w-[3px] first:rounded-l-full last:rounded-r-full", s.cls)} style={{ flexGrow: Number(s.value) }} />
               ))}
             </div>
             <ul className="m-0 mt-5 grid list-none grid-cols-2 gap-x-6 gap-y-3 p-0 sm:grid-cols-3 lg:grid-cols-4">
@@ -131,7 +150,7 @@ function Body({ vaults }: { vaults: VaultView[] }) {
         )}
       </section>
 
-      <section className="mb-8 rounded-[24px] bg-card p-5 sm:p-7">
+      <section data-anim="card" className="mb-8 rounded-[24px] bg-card p-5 sm:p-7">
         <h2 className="m-0 mb-1 text-[19px] font-semibold">Holdings</h2>
         <p className="m-0 mb-4 text-[14px] text-muted">Each Stock Token across all your vaults, at the oracle price.</p>
         {list.length === 0 ? (
@@ -151,7 +170,7 @@ function Body({ vaults }: { vaults: VaultView[] }) {
               </thead>
               <tbody>
                 {list.map((h) => (
-                  <tr key={h.token} className="border-t border-hairline">
+                  <tr key={h.token} data-anim="row" className="border-t border-hairline">
                     <td className="py-3">
                       <Link href={`/stocks/${h.symbol}`} className="font-semibold hover:underline hover:underline-offset-4">
                         {h.symbol}
@@ -171,7 +190,7 @@ function Body({ vaults }: { vaults: VaultView[] }) {
         )}
       </section>
 
-      <section className="rounded-[24px] bg-card p-5 sm:p-7">
+      <section data-anim="card" className="rounded-[24px] bg-card p-5 sm:p-7">
         <h2 className="m-0 mb-1 text-[19px] font-semibold">By trader</h2>
         <p className="m-0 mb-4 text-[14px] text-muted">How each vault is doing since you funded it.</p>
         <ul className="m-0 flex list-none flex-col p-0">
@@ -179,7 +198,7 @@ function Body({ vaults }: { vaults: VaultView[] }) {
             const pnl = v.value - v.netDeposits;
             const pct = share(pnl < 0n ? -pnl : pnl, v.netDeposits);
             return (
-              <li key={v.address} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-hairline py-4 first:border-t-0 first:pt-0">
+              <li key={v.address} data-anim="row" className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-hairline py-4 first:border-t-0 first:pt-0">
                 <LeaderTile vault={v} className="size-10 rounded-xl text-[15px]" />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
@@ -193,7 +212,7 @@ function Body({ vaults }: { vaults: VaultView[] }) {
                   </p>
                 </div>
                 <div className="ml-auto text-right">
-                  <div className="tabular-nums text-[17px] font-semibold">{fmtUsd(v.value)}</div>
+                  <div data-count="" className="tabular-nums text-[17px] font-semibold">{fmtUsd(v.value)}</div>
                   {v.netDeposits > 0n && (
                     <div className={twMerge("tabular-nums text-[13px] font-medium", pnl >= 0n ? "text-up" : "text-down")}>
                       {signedUsd(pnl)} ({pct.toFixed(2)}%)

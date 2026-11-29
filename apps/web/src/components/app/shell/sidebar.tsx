@@ -1,14 +1,17 @@
 "use client";
 
-import { Suspense } from "react";
+import { Suspense, useLayoutEffect, useRef } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useAccount, useDisconnect } from "wagmi";
 import { BookOpen, LayoutGrid, LogOut, PieChart, Radio, ScrollText, Users, type LucideIcon } from "lucide-react";
 import { twMerge } from "tailwind-merge";
 import { Lockup } from "@/components/brand/logo";
 import { isDev } from "@/config/chains";
 import { PortfolioCard } from "./portfolio-card";
+import { TransitionLink } from "@/components/transition/transition-link";
+import { useTransitionRouter } from "@/components/transition/transition-provider";
+import { placeHighlight } from "@/components/transition/dashboard-motion";
 
 type Item = { href: string; label: string; icon: LucideIcon; soon?: boolean };
 
@@ -29,16 +32,16 @@ function isActive(href: string, path: string) {
 }
 
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
-  const router = useRouter();
+  const router = useTransitionRouter();
   const { isConnected } = useAccount();
   const { disconnect } = useDisconnect();
 
   return (
     <div className="flex h-full flex-col px-5 pb-6 pt-7">
-      <Link href="/" aria-label="ALONQ home" className="mb-8 flex items-center gap-3 px-2" onClick={onNavigate}>
+      <TransitionLink href="/" aria-label="ALONQ home" className="mb-8 flex items-center gap-3 px-2" onClick={onNavigate}>
         <Lockup className="text-[26px]" />
         {isDev && <span className="rounded-full bg-butter px-2 py-0.5 font-mono text-[10.5px] uppercase tracking-[0.09em]">Testnet</span>}
-      </Link>
+      </TransitionLink>
 
       {isConnected && <PortfolioCard onNavigate={onNavigate} />}
 
@@ -48,13 +51,13 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       </Suspense>
 
       <div className="mt-auto flex flex-col gap-1 border-t border-hairline pt-5">
-        <Link
+        <TransitionLink
           href="/how-it-works"
           onClick={onNavigate}
           className="flex h-12 items-center gap-3 rounded-2xl px-3 text-[15px] text-body hover:bg-canvas"
         >
           <BookOpen size={20} strokeWidth={1.6} /> How it works
-        </Link>
+        </TransitionLink>
         {isConnected && (
           <button
             type="button"
@@ -77,8 +80,20 @@ function CurrentNav({ onNavigate }: { onNavigate?: () => void }) {
 }
 
 function Nav({ path, onNavigate }: { path: string | null; onNavigate?: () => void }) {
+  const nav = useRef<HTMLElement>(null);
+  const highlight = useRef<HTMLSpanElement>(null);
+  // One highlight behind the items, sliding to the active one (dashboard-motion.tsx).
+  useLayoutEffect(() => placeHighlight(nav.current, highlight.current), [path]);
+  const active = path === null ? -1 : main.findIndex((item) => !item.soon && isActive(item.href, path));
   return (
-    <nav aria-label="App" className="mt-8 flex flex-col gap-1">
+    <nav ref={nav} aria-label="App" className="relative mt-8 flex flex-col gap-1">
+      <span
+        ref={highlight}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-12 rounded-2xl bg-canvas"
+        // Server-rendered where the active item is (48px rows, 4px gaps), so there's no flash before hydration.
+        style={{ transform: `translateY(${Math.max(0, active) * 52}px)`, opacity: active < 0 ? 0 : 1 }}
+      />
       {main.map((item) => (
         <NavItem key={item.href} item={item} active={path !== null && isActive(item.href, path)} onNavigate={onNavigate} />
       ))}
@@ -96,8 +111,9 @@ function NavItem({ item, active, onNavigate }: { item: Item; active: boolean; on
     </>
   );
   const cls = twMerge(
-    "flex h-12 items-center gap-3 rounded-2xl px-3 text-[15px] transition-colors",
-    active ? "bg-canvas font-semibold text-forest" : "text-body hover:bg-canvas",
+    "relative flex h-12 items-center gap-3 rounded-2xl px-3 text-[15px] transition-colors",
+    // The active background is the shared highlight behind the items.
+    active ? "font-semibold text-forest" : "text-body hover:bg-canvas",
     item.soon && "pointer-events-none text-muted",
   );
   return item.soon ? (

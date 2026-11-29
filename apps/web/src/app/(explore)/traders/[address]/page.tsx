@@ -61,13 +61,13 @@ async function Profile({ params, searchParams }: Props) {
 
   return (
     <article className="flex flex-col gap-6">
-      <nav aria-label="Breadcrumb" className="mb-2 flex items-center gap-2 text-[14px] text-muted -mb-3">
+      <nav data-anim="head" aria-label="Breadcrumb" className="mb-2 flex items-center gap-2 text-[14px] text-muted -mb-3">
         <Link href="/traders" className="underline-offset-4 hover:text-forest hover:underline">
           Find traders
         </Link>
         <span aria-hidden="true">/</span> <span className="text-forest">{t.name}</span>
       </nav>
-      <header className="flex flex-col gap-6 rounded-[24px] bg-card p-5 sm:p-7 xl:flex-row xl:items-center xl:justify-between">
+      <header data-anim="card" className="flex flex-col gap-6 rounded-[24px] bg-card p-5 sm:p-7 xl:flex-row xl:items-center xl:justify-between">
         <div className="flex min-w-0 gap-4">
           <span aria-hidden="true" className={twMerge("grid size-14 shrink-0 place-items-center rounded-2xl text-[22px] font-semibold", AVATARS[parseInt(address.slice(2, 4), 16) % AVATARS.length])}>
             {t.name.replace(/^@/, "").slice(0, 1).toUpperCase()}
@@ -101,7 +101,7 @@ async function Profile({ params, searchParams }: Props) {
       </header>
 
       {t.flags.length > 0 && (
-        <section role="note" aria-labelledby="flags-title" className="rounded-[24px] border border-persimmon/50 bg-card p-6 sm:p-8">
+        <section data-anim="card" role="note" aria-labelledby="flags-title" className="rounded-[24px] border border-persimmon/50 bg-card p-6 sm:p-8">
           <h2 id="flags-title" className="m-0 mb-3 text-[19px] font-semibold">
             Left out of rankings
           </h2>
@@ -115,7 +115,7 @@ async function Profile({ params, searchParams }: Props) {
       )}
 
       {!indexed ? (
-        <section className="rounded-[24px] bg-card px-6 py-14 text-center">
+        <section data-anim="card" className="rounded-[24px] bg-card px-6 py-14 text-center">
           <p className="m-0 text-[22px] font-semibold">No Stock Token trades yet</p>
           <p className="m-0 mx-auto mt-2 max-w-[52ch] text-[15px] text-body">
             We haven&apos;t seen this wallet trade a Stock Token on Robinhood Chain. Once it does, its numbers show up here.
@@ -178,7 +178,7 @@ function Meta({ label, value }: { label: string; value: string }) {
 
 function Card({ title, id, children, aside, className }: { title: string; id: string; children: ReactNode; aside?: ReactNode; className?: string }) {
   return (
-    <section aria-labelledby={id} className={twMerge("rounded-[24px] bg-card p-6 sm:p-8", className)}>
+    <section data-anim="card" aria-labelledby={id} className={twMerge("rounded-[24px] bg-card p-6 sm:p-8", className)}>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <h2 id={id} className="m-0 text-[19px] font-semibold">
           {title}
@@ -200,21 +200,21 @@ function KeyNumbers({ profile }: { profile: TraderProfile }) {
   return (
     <section aria-label={`Key numbers, ${PERIOD_WORDS[s.period]}`} className="grid grid-cols-2 gap-4 sm:grid-cols-4 2xl:grid-cols-7">
       {/* Volt says "good": only from 70. Below that, the plain card with the score in forest. */}
-      <div className={twMerge(cell, "col-span-2 2xl:col-span-1", t.copyFit >= 70 ? "bg-volt/70" : "border-2 border-forest")}>
+      <div data-anim="card" className={twMerge(cell, "col-span-2 2xl:col-span-1", t.copyFit >= 70 ? "bg-volt/70" : "border-2 border-forest")}>
         <span className={label}>Copy fit</span>
         <CountUp value={t.copyFit} className={twMerge(big, "text-forest")} />
       </div>
-      <div className={cell}>
+      <div data-anim="card" className={cell}>
         <span className={label}>PnL</span>
         <CountUp value={s.pnlPct * 100} decimals={1} suffix="%" signed className={twMerge(big, tone(s.pnlPct))} />
         <span className="tabular-nums text-[13px] text-muted">{signedUsd(s.pnlUsd)}</span>
       </div>
-      <div className={cell}>
+      <div data-anim="card" className={cell}>
         <span className={label}>Copied PnL</span>
         <CountUp value={s.copiedPnlPct * 100} decimals={1} suffix="%" signed className={twMerge(big, tone(s.copiedPnlPct))} />
         <span className="tabular-nums text-[13px] text-muted">{s.copySkipped > 0 ? `${s.copySkipped} skipped` : "none skipped"}</span>
       </div>
-      <div className={cell}>
+      <div data-anim="card" className={cell}>
         <span className={label}>Win rate</span>
         {s.winRate === null ? (
           <span className="text-[15px] leading-snug text-muted">Too few closed trades</span>
@@ -223,15 +223,15 @@ function KeyNumbers({ profile }: { profile: TraderProfile }) {
         )}
         <span className="tabular-nums text-[13px] text-muted">{s.closedPositions} closed</span>
       </div>
-      <div className={cell}>
+      <div data-anim="card" className={cell}>
         <span className={label}>Max drawdown</span>
         <CountUp value={-s.maxDrawdown * 100} decimals={1} suffix="%" className={big} />
       </div>
-      <div className={cell}>
+      <div data-anim="card" className={cell}>
         <span className={label}>Median hold</span>
         <span className="tabular-nums text-[20px] font-semibold leading-tight">{hold(s.medianHoldSec)}</span>
       </div>
-      <div className={cell}>
+      <div data-anim="card" className={cell}>
         <span className={label}>Trades / week</span>
         <CountUp value={s.tradesPerWeek} decimals={1} className={big} />
       </div>
@@ -299,7 +299,7 @@ function WhyScore({ profile }: { profile: TraderProfile }) {
               </span>
             </div>
             <div className="h-2.5 rounded-full bg-canvas" role="img" aria-label={`${p.label}: ${p.points.toFixed(1)} of ${p.weight} points`}>
-              <div className="h-full rounded-full bg-forest" style={{ width: `${p.score * 100}%` }} />
+              <div data-anim="seg" className="h-full rounded-full bg-forest" style={{ width: `${p.score * 100}%` }} />
             </div>
             <p className="m-0 mt-2 text-[14.5px] text-body">{p.sentence}</p>
           </li>
@@ -336,7 +336,7 @@ function Holdings({ profile }: { profile: TraderProfile }) {
         <>
           <div className="mb-6 flex h-5 gap-[3px] overflow-hidden rounded-full bg-canvas p-[2px]" role="img" aria-label={`Allocation: ${segments.map((g) => `${g.label} ${Math.round(g.share * 100)}%`).join(", ")}`}>
             {segments.map((g, i) => (
-              <div key={g.label} className={twMerge("h-full rounded-full", SEGMENTS[i])} style={{ width: `${g.share * 100}%` }} />
+              <div key={g.label} data-anim="seg" className={twMerge("h-full rounded-full", SEGMENTS[i])} style={{ width: `${g.share * 100}%` }} />
             ))}
           </div>
           <table className="w-full border-collapse text-[14.5px]">
@@ -353,7 +353,7 @@ function Holdings({ profile }: { profile: TraderProfile }) {
             </thead>
             <tbody>
               {rows.map((r, i) => (
-                <tr key={r.ticker} className="border-t border-hairline">
+                <tr key={r.ticker} data-anim="row" className="border-t border-hairline">
                   <td className="py-3">
                     <span className="flex items-center gap-2 font-semibold">
                       <span aria-hidden="true" className={twMerge("h-3 w-5 rounded-full", SEGMENTS[Math.min(i, SEGMENTS.length - 1)])} />
@@ -408,7 +408,7 @@ function History({ profile, address, period, page, live }: { profile: TraderProf
             {rows.map((tr) => {
               const r = realized.get(`${tr.tx}:${tr.logIndex}`);
               return (
-                <tr key={`${tr.tx}:${tr.logIndex}`} className="border-t border-hairline">
+                <tr key={`${tr.tx}:${tr.logIndex}`} data-anim="row" className="border-t border-hairline">
                   <td className="tabular-nums whitespace-nowrap py-3 text-muted">{dateTime(tr.time)}</td>
                   <td className="py-3 text-[13px] font-medium">{tr.side === "buy" ? "Buy" : "Sell"}</td>
                   <td className="py-3 font-semibold">{tr.ticker}</td>

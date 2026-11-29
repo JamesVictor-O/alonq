@@ -2,11 +2,9 @@
 
 import { useRef, type MouseEvent, type ReactNode } from "react";
 import { gsap, useGSAP, SplitText, motionOK } from "@/lib/gsap";
-import { LAUNCH_HREF, PillArrow, primaryPill } from "@/components/site/nav";
-import { LaunchButton } from "@/components/launch-button";
 import { Headline } from "./headline";
 import { Tapes, type TapesHandle } from "./tapes";
-import { FilmButton } from "./film-modal";
+import { AppButton } from "@/components/how/app-button";
 import { Magnetic } from "./magnetic";
 import { useFollow, restOf } from "./use-follow";
 import { useTradeLoop } from "./use-trade-loop";
@@ -152,11 +150,8 @@ export function Hero({ nav }: { nav: ReactNode }) {
           </p>
           <div data-intro="side" className="flex flex-wrap items-center gap-[22px]">
             <Magnetic>
-              <LaunchButton href={LAUNCH_HREF} className={primaryPill}>
-                Start following <PillArrow />
-              </LaunchButton>
+              <AppButton />
             </Magnetic>
-            <FilmButton />
           </div>
         </div>
 
