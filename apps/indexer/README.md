@@ -12,6 +12,13 @@ Real Robinhood Chain traders for the app's Discover page, profiles and stock boa
 - **Trades:** every `Swap` in those pools. The trader is the transaction's sender (the swap's `sender` is the
   router). Each trade is valued in USD and stores the pool's mid price and next-block price for the copy
   replay.
+
+  **Known gap:** `tx.from` is usually not the trader. In a November 2026 replay of 120 real stock swaps, no
+  Stock Token moved to or from `tx.from` in 102. Contracts traded from their own balance, routers paid another
+  wallet, and bundlers submitted for smart accounts. Another 17 were arbitrage loops where nobody's holdings
+  changed, and they're still recorded as trades. The planned fix is to take the trader as the wallet whose
+  Stock Token balance changes in the transaction, using the same rule as the copy engine. See
+  [Trade identification](../../README.md#trade-identification) in the main README.
 - **New pools:** Stock Token pools created after the sync are recorded and listed at `/markets/health`; run
   `pnpm sync-markets` to start indexing them.
 

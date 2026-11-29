@@ -4,7 +4,7 @@ import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { twMerge } from "tailwind-merge";
-import { Flip, gsap, useGSAP } from "@/lib/gsap";
+import { Flip, gsap } from "@/lib/gsap";
 import { count, hold, plainPct, signedPct, tone } from "@/lib/traders/format";
 import { Sparkline } from "./sparkline";
 import { copyHref, profileHref, type BoardRow } from "./rows";
@@ -18,7 +18,7 @@ const th = "px-3 pb-3 pt-1 text-left text-[12.5px] font-normal text-muted";
 const td = "px-3 py-4 align-middle";
 
 /**
- * The ranked list: a table from md up, cards below. Rows stagger in on first load and move with Flip when
+ * The ranked list: a table from md up, cards below. Rows rise in with the page (data-anim="row") and move with Flip when
  * the sort, period or filters change. The whole row opens the profile (Enter or a click); arrow keys move
  * between rows; "Copy" goes straight to the vault setup.
  */
@@ -37,14 +37,6 @@ export function Leaderboard({
 }) {
   const router = useRouter();
   const root = useRef<HTMLDivElement>(null);
-
-  useGSAP(
-    () => {
-      if (reduced()) return;
-      gsap.from("[data-row]", { opacity: 0, y: 14, duration: 0.5, stagger: 0.03, ease: "alonq", clearProps: "transform,opacity" });
-    },
-    { scope: root },
-  );
 
   // Reorder: animate from where rows were before the controls changed the URL.
   useLayoutEffect(() => {
@@ -99,6 +91,7 @@ export function Leaderboard({
               <tr
                 key={r.address}
                 data-row
+                data-anim="row"
                 data-flip-id={`t-${r.address}`}
                 tabIndex={0}
                 aria-label={`${r.name}, rank ${firstRank + i}. Open profile`}
@@ -140,6 +133,7 @@ export function Leaderboard({
           <li
             key={r.address}
             data-row
+            data-anim="row"
             data-flip-id={`c-${r.address}`}
             tabIndex={0}
             aria-label={`${r.name}, rank ${firstRank + i}. Open profile`}

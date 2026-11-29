@@ -81,4 +81,8 @@ struct LeaderTrade {
     uint256 amount; // raw token units the leader received (buy) or sent (sell)
     bytes32 originTx; // the leader's transaction
     uint256 originBlock;
+    /// @dev Sells: the share of the leader's position this sell took (1e18 = all), from AlonqReactive's
+    /// record of the position just before it, so every batch and every later callback sees the same number.
+    /// 0 when the position wasn't known (the executor then falls back to the leader's balance). Buys: 0.
+    uint256 fraction;
 }

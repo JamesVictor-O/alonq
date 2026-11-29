@@ -1,7 +1,8 @@
 import { twMerge } from "tailwind-merge";
-import { LAUNCH_HREF, PillArrow, primaryPill } from "@/components/site/nav";
+import { LAUNCH_HREF, primaryPill } from "@/components/site/nav";
 import { LaunchButton } from "@/components/launch-button";
 import { ClosingTitle } from "./closing-title";
+import { AppButton } from "@/components/how/app-button";
 
 /**
  * Closing call to action, the top of the dark block that ends the page. The footer follows
@@ -16,9 +17,7 @@ export function Closing() {
           Pick a trader. Set your rules. Your vault handles the rest, and your keys never leave you.
         </p>
         <div className="flex flex-wrap items-center gap-[22px]">
-          <LaunchButton href={LAUNCH_HREF} className={twMerge(primaryPill, "bg-volt text-forest")}>
-            Start following <PillArrow />
-          </LaunchButton>
+          <AppButton className="bg-volt text-forest" />
           <LaunchButton href={LAUNCH_HREF} className={twMerge(primaryPill, "border-[1.5px] border-lilac bg-transparent text-cream")}>
             Become a leader
           </LaunchButton>

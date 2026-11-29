@@ -13,7 +13,8 @@ import { PriceGuard } from "./libraries/PriceGuard.sol";
 /// @title AlonqExecutor
 /// @notice The only contract that receives ALONQ callbacks on the destination chain, and the only caller a
 /// vault accepts for trades. It authenticates each callback (callback proxy + the ALONQ reactive contract),
-/// values the leader's trade once (USD at the feed price for buys, the fraction sold for sells), then walks
+/// values the leader's trade once (USD at the feed price for buys; for sells, the fraction AlonqReactive
+/// fixed at detection), then walks
 /// one batch of that leader's follower vaults. Each vault decides for itself under its own rules; a vault
 /// that fails is reported and the batch carries on.
 /// @dev Holds no user funds and has no path to move them: it only calls vault.copy / vault.checkStop, whose
@@ -25,6 +26,7 @@ contract AlonqExecutor is AbstractCallback {
     uint256 public constant VAULT_GAS = 450_000;
     /// @notice Vaults per stop-loss sweep callback.
     uint256 public constant SWEEP_BATCH = 16;
+    uint256 internal constant WAD = 1e18;
 
     TokenRegistry public immutable REGISTRY;
     LeaderRegistry public immutable LEADERS;
@@ -40,6 +42,9 @@ contract AlonqExecutor is AbstractCallback {
     event VaultRegistered(address indexed vault);
     /// @notice AlonqReactive tracks this to subscribe to a leader on the first follower and drop them after the last.
     event FollowerCountChanged(address indexed leader, uint256 count);
+    /// @notice A leader's real balance of a Stock Token at this point in the chain. AlonqReactive replaces
+    /// its record of the position with it, so sell fractions start (and, after a resync, stay) exact.
+    event LeaderPosition(address indexed leader, address indexed token, uint256 balance);
     /// @notice More followers than the planned batches covered; AlonqReactive sends the next batch.
     event BatchPending(uint256 indexed tradeId, address indexed leader, uint256 nextCursor);
     event TradeProcessed(
@@ -123,6 +128,9 @@ contract AlonqExecutor is AbstractCallback {
         slot[msg.sender] = followers[leader].length;
         leaderOf[msg.sender] = leader;
         emit FollowerCountChanged(leader, followers[leader].length);
+        // First follower: AlonqReactive subscribes now, so give it the positions the leader already holds.
+        // Zero balances are left out (a new subscription starts every position at zero).
+        if (followers[leader].length == 1) _snapshot(leader, REGISTRY.allTokens(), true);
     }
 
     /// @notice Called by a vault when its owner unfollows or switches leader. O(1) swap-and-pop.
@@ -165,13 +173,13 @@ contract AlonqExecutor is AbstractCallback {
         if (end < n && end >= planned) emit BatchPending(t.tradeId, t.leader, end);
     }
 
-    /// @notice Stop-loss sweep over allVaults[cursor .. cursor + SWEEP_BATCH), driven by Reactive cron.
+    /// @notice Stop-loss sweep, and a retry of sells that couldn't complete, over allVaults[cursor .. cursor + SWEEP_BATCH), driven by Reactive cron.
     function onCronSweep(address rc, uint256 cursor) external onlyServiceProvider onlyCallbackSender(rc) {
         uint256 n = allVaults.length;
         uint256 end = cursor + SWEEP_BATCH < n ? cursor + SWEEP_BATCH : n;
         uint256 triggered;
         for (uint256 i = cursor; i < end; i++) {
-            try AlonqVault(allVaults[i]).checkStop{ gas: VAULT_GAS }() returns (bool stopped) {
+            try AlonqVault(allVaults[i]).maintain{ gas: VAULT_GAS }() returns (bool stopped) {
                 if (stopped) triggered++;
             } catch { }
         }
@@ -185,6 +193,14 @@ contract AlonqExecutor is AbstractCallback {
         if (!isVault[vault]) revert NotAVault();
         stopped = AlonqVault(vault).checkStop();
         emit StopLossChecked(vault, stopped);
+    }
+
+    /// @notice Re-send a followed leader's real balances to AlonqReactive (after a missed log, say).
+    /// Operator only: each event costs the reactive contract a react() call.
+    function syncLeader(address leader, address[] calldata tokens) external {
+        if (msg.sender != DEPLOYER) revert OnlyDeployer();
+        if (followers[leader].length == 0) revert NotFollowing();
+        _snapshot(leader, tokens, false);
     }
 
     /// @notice Pay any outstanding callback debt from this contract's ETH balance.
@@ -254,15 +270,25 @@ contract AlonqExecutor is AbstractCallback {
         );
     }
 
+    function _snapshot(address leader, address[] memory tokens, bool skipZero) internal {
+        for (uint256 i; i < tokens.length; i++) {
+            uint256 bal = IERC20(tokens[i]).balanceOf(leader);
+            if (bal > 0 || !skipZero) emit LeaderPosition(leader, tokens[i], bal);
+        }
+    }
+
     /// @dev A buy in USD at the feed price (whatever the leader paid with); a sell as the fraction of the
-    /// position sold, from the leader's balance AFTER the sale: amount / (balanceAfter + amount).
-    function _value(LeaderTrade calldata t) internal view returns (uint256) {
+    /// position sold, as AlonqReactive fixed it at detection. If it couldn't (its record of the position was
+    /// short), fall back to the leader's balance now, amount / (balanceNow + amount), and resync the record.
+    function _value(LeaderTrade calldata t) internal returns (uint256) {
         if (t.isBuy) {
             TokenRegistry.Quote memory q = REGISTRY.quote(t.token);
             return PriceGuard.value(t.amount, q.price, q.decimals);
         }
+        if (t.fraction != 0) return t.fraction > WAD ? WAD : t.fraction;
         if (t.amount == 0) return 0;
-        uint256 after_ = IERC20(t.token).balanceOf(t.leader);
-        return t.amount * 1e18 / (after_ + t.amount);
+        uint256 now_ = IERC20(t.token).balanceOf(t.leader);
+        emit LeaderPosition(t.leader, t.token, now_);
+        return t.amount * WAD / (now_ + t.amount);
     }
 }

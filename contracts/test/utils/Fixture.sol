@@ -229,7 +229,8 @@ abstract contract Fixture is Test {
             isBuy: isBuy,
             amount: amount,
             originTx: ORIGIN_TX,
-            originBlock: block.number
+            originBlock: block.number,
+            fraction: 0
         });
     }
 

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Lockup } from "@/components/brand/logo";
-import { LaunchButton } from "@/components/launch-button";
+import { AppButton } from "@/components/how/app-button";
+import { TransitionLink } from "@/components/transition/transition-link";
 
 const links = [
   { href: "#problem", label: "Problem" },
@@ -40,19 +41,21 @@ export function Nav() {
         <Lockup className="text-[30px]" />
       </Link>
       <div data-intro="nav" className="hidden items-center gap-[34px] text-[15px] font-medium lg:flex">
-        {links.map((l) => (
-          <a
-            key={l.href}
-            href={l.href}
-            className="relative after:absolute after:inset-x-0 after:-bottom-[5px] after:h-[2px] after:origin-right after:scale-x-0 after:bg-forest after:transition-transform after:duration-[450ms] after:ease-(--ease-alonq) after:content-[''] hover:after:origin-left hover:after:scale-x-100"
-          >
-            {l.label}
-          </a>
-        ))}
+        {links.map((l) => {
+          // In-page anchors stay plain links; only "Traders" crosses into the app.
+          const Anchor = l.href.startsWith("/") ? TransitionLink : "a";
+          return (
+            <Anchor
+              key={l.href}
+              href={l.href}
+              className="relative after:absolute after:inset-x-0 after:-bottom-[5px] after:h-[2px] after:origin-right after:scale-x-0 after:bg-forest after:transition-transform after:duration-[450ms] after:ease-(--ease-alonq) after:content-[''] hover:after:origin-left hover:after:scale-x-100"
+            >
+              {l.label}
+            </Anchor>
+          );
+        })}
       </div>
-      <LaunchButton data-intro="nav" href={LAUNCH_HREF} className={primaryPill}>
-        Launch app <PillArrow />
-      </LaunchButton>
+      <AppButton data-intro="nav" />
     </nav>
   );
 }

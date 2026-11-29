@@ -28,8 +28,8 @@ export function ActivityPage() {
     <div className="mx-auto max-w-[1180px]">
       <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="m-0 text-[30px] font-semibold tracking-[-0.015em]">Activity</h1>
-          <p className="m-0 mt-1 text-[15px] text-muted">Every trade your vaults saw, and what they did about it.</p>
+          <h1 data-anim="head" className="m-0 text-[30px] font-semibold tracking-[-0.015em]">Activity</h1>
+          <p data-anim="head" className="m-0 mt-1 text-[15px] text-muted">Every trade your vaults saw, and what they did about it.</p>
         </div>
         {vaults.data && vaults.data.length > 1 && (
           <label className="flex flex-col gap-1.5 text-[13px] text-muted">
@@ -50,7 +50,7 @@ export function ActivityPage() {
         )}
       </div>
 
-      <section className="rounded-[24px] bg-card p-5 sm:p-7">
+      <section data-anim="card" className="rounded-[24px] bg-card p-5 sm:p-7">
         {vaults.data && vaults.data.length === 0 ? (
           <div className="py-8 text-center">
             <p className="m-0 text-[17px] font-semibold">No vaults yet</p>

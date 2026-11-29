@@ -26,15 +26,15 @@ contract AlonqReactiveTest is Fixture {
     // ---------------------------------------------------------------------------- subscriptions
 
     function test_constructorSubscribesToTheExecutorAndCronOnly() public view {
-        assertEq(sys.subscriptions(), 4, "executor x3 + cron");
+        assertEq(sys.subscriptions(), 5, "executor x4 + cron");
         assertEq(rc.batchSize(), 10);
     }
 
     function test_firstFollowerSubscribesExactlyTwoAnyContractTransferFilters() public {
         _vaults(1);
-        assertEq(sys.subscriptions(), 6);
-        MockSystem.Sub memory sent = sys.subAt(4);
-        MockSystem.Sub memory received = sys.subAt(5);
+        assertEq(sys.subscriptions(), 7);
+        MockSystem.Sub memory sent = sys.subAt(5);
+        MockSystem.Sub memory received = sys.subAt(6);
         uint256 l = uint256(uint160(leader));
         assertEq(sent.emitter, address(0), "any contract");
         assertEq(sent.topic0, TRANSFER);
@@ -48,7 +48,7 @@ contract AlonqReactiveTest is Fixture {
 
     function test_moreFollowersDontSubscribeAgain_lastOneLeavingUnsubscribes() public {
         _vaults(3);
-        assertEq(sys.subscriptions(), 6);
+        assertEq(sys.subscriptions(), 7);
         // Everyone leaves: the third removal takes the count to zero.
         for (uint256 i; i < 3; i++) {
             (address owner,) = makeAddrAndKey(string.concat("follower", vm.toString(i)));

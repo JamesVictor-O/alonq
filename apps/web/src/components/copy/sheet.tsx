@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, type ReactNode } from "react";
 import { gsap } from "@/lib/gsap";
+import { getLenis } from "@/components/motion/smooth-scroll";
 import { twMerge } from "tailwind-merge";
 
 const reduced = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -36,6 +37,7 @@ export function Sheet({
     if (!d) return;
     if (open && !d.open) {
       d.showModal();
+      getLenis()?.stop(); // the page behind stays put while the sheet is open
       if (!reduced()) {
         const wide = window.matchMedia("(min-width: 768px)").matches;
         gsap.fromTo(
@@ -45,6 +47,7 @@ export function Sheet({
         );
       }
     } else if (!open && d.open) {
+      getLenis()?.start();
       if (reduced()) d.close();
       else
         gsap.to(d, {
@@ -60,12 +63,21 @@ export function Sheet({
   }, [open, variant]);
 
   // Closing the dialog some other way (unmount, navigation) leaves no modal behind.
-  useEffect(() => () => ref.current?.close(), []);
+  useEffect(
+    () => () => {
+      ref.current?.close();
+      getLenis()?.start();
+    },
+    [],
+  );
 
   return (
     <dialog
       ref={ref}
       aria-labelledby={labelledBy}
+      // Lenis smooth-scrolls the page by taking over wheel events; inside a sheet they must stay native, or the
+      // sheet's own scroll area only moves with the keyboard.
+      data-lenis-prevent
       onCancel={(e) => {
         e.preventDefault(); // Esc: let the owner decide
         request.current();

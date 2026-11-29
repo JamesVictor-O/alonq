@@ -62,7 +62,7 @@ export function ActivityTable({
             const leaderName = r.leader ? (names[r.leader.toLowerCase()] ?? shortAddr(r.leader)) : "The leader";
             const d = describe(r, leaderName, filters?.[r.vault.toLowerCase()]);
             return (
-              <tr key={r.id} className="border-t border-hairline align-top">
+              <tr key={r.id} data-anim="row" className="border-t border-hairline align-top">
                 <td className="tabular-nums whitespace-nowrap py-3 text-muted">{time.format(new Date(r.time * 1000))}</td>
                 {showVault && <td className="py-3">{showVault(r.vault)}</td>}
                 <td className="py-3">{r.leader ? leaderName : "—"}</td>

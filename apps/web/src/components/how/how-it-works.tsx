@@ -20,6 +20,7 @@ import { Kicker } from "@/components/site/kicker";
 import { Reveal } from "@/components/motion/reveal";
 import { PillArrow, primaryPill } from "@/components/site/nav";
 import { AppButton } from "./app-button";
+import { TransitionLink } from "@/components/transition/transition-link";
 import { CopyFlow } from "./copy-flow";
 import { PriceBand } from "./price-band";
 
@@ -512,9 +513,9 @@ function Traders() {
               </li>
             ))}
           </ul>
-          <Link href="/traders" className={twMerge(primaryPill, "mt-8")}>
+          <TransitionLink href="/traders" className={twMerge(primaryPill, "mt-8")}>
             Browse traders <PillArrow />
-          </Link>
+          </TransitionLink>
         </Reveal>
       </div>
     </Chapter>
@@ -546,12 +547,12 @@ function Recap() {
         ))}
       </Reveal>
       <div className="mt-14 flex flex-wrap items-center gap-3">
-        <Link href="/traders" className={primaryPill}>
+        <TransitionLink href="/traders" className={primaryPill}>
           Follow a trader <PillArrow />
-        </Link>
-        <Link href="/traders" className="inline-flex h-12 items-center rounded-full border-[1.5px] border-forest px-[22px] text-[15px] font-semibold">
+        </TransitionLink>
+        <TransitionLink href="/traders" className="inline-flex h-12 items-center rounded-full border-[1.5px] border-forest px-[22px] text-[15px] font-semibold">
           Browse traders
-        </Link>
+        </TransitionLink>
         <a
           href="https://github.com/JamesVictor-O/alonq#readme"
           target="_blank"
