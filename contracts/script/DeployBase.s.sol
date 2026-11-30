@@ -35,6 +35,7 @@ abstract contract DeployBase is Script {
         address[] venues; // where a leader's tokens come from / go to in a trade
         address sequencerFeed; // Chainlink L2 Sequencer Uptime Feed, or address(0)
         uint32 maxHeldAge;
+        address monitor; // stock-safety monitor key (restrict-only); address(0): no monitor gate (dev only)
         uint256 feePerCopyUsd; // USDG units, at most $0.50
         address feeRecipient;
         uint256 batchSize; // vaults per callback
@@ -76,6 +77,8 @@ abstract contract DeployBase is Script {
         k.destStartBlock = block.number;
         vm.startBroadcast(pk);
         k.registry = new TokenRegistry(deployer, IERC20Metadata(c.usdg), c.seeds);
+        // Until the monitor's first heartbeat the registry reports it stale, so vaults buy nothing: start it next.
+        if (c.monitor != address(0)) k.registry.setMonitor(c.monitor);
         k.config = new AlonqConfig(deployer, IAggregatorV3(c.sequencerFeed));
         if (c.maxHeldAge != 0 && c.maxHeldAge != k.config.maxHeldAge()) k.config.setMaxHeldAge(c.maxHeldAge);
         if (c.feePerCopyUsd > 0) k.config.setFee(c.feePerCopyUsd, c.feeRecipient);

@@ -12,7 +12,8 @@ import {
     Outcome,
     SkipReason,
     GuardMode,
-    LeaderTrade
+    LeaderTrade,
+    AssetStatus
 } from "./libraries/AlonqTypes.sol";
 import { PriceGuard } from "./libraries/PriceGuard.sol";
 import { TokenRegistry } from "./TokenRegistry.sol";
@@ -117,6 +118,9 @@ contract AlonqVault is ReentrancyGuard {
     event StopLossTriggered(uint256 value, uint256 floor);
     /// @notice A sell left `amount` of `token` still to sell (0 once it's done).
     event SellOwed(address indexed token, uint256 amount);
+    /// @notice closeAndWithdraw couldn't sell or send `token` (paused or otherwise immovable): it stays here,
+    /// and the owner can withdraw it once it can move.
+    event WithdrawFailed(address indexed token, uint256 amount);
     /// @notice The sweep sold tokens an earlier copied sell couldn't.
     event SellCaughtUp(address indexed token, uint256 tokenAmount, uint256 usdgAmount, uint256 feedPrice);
     event FeeCharged(uint256 indexed tradeId, address indexed recipient, uint256 amount);
@@ -189,7 +193,8 @@ contract AlonqVault is ReentrancyGuard {
     }
 
     /// @notice Sell every position to USDG (within the guard) and send everything to the owner. A position that
-    /// can't be sold right now (stale price, guard) goes to the owner as tokens instead.
+    /// can't be sold right now (stale price, guard) goes to the owner as tokens instead; one that can't move at
+    /// all (a paused token) stays in the vault (WithdrawFailed) and the rest is still withdrawn.
     function closeAndWithdraw() external onlyOwner nonReentrant {
         if (leader != address(0)) _unfollow();
         mode = Mode.Paused;
@@ -197,15 +202,19 @@ contract AlonqVault is ReentrancyGuard {
         address[] memory tokens = held.values();
         for (uint256 i; i < tokens.length; i++) {
             IERC20 t = IERC20(tokens[i]);
+            delete owed[tokens[i]];
             if (!_sellAll(tokens[i])) {
                 uint256 left = t.balanceOf(address(this));
                 if (left > 0) {
-                    t.safeTransfer(owner, left);
+                    // Not forced: a token that refuses the transfer stays here, with its own restriction intact.
+                    if (!t.trySafeTransfer(owner, left)) {
+                        emit WithdrawFailed(tokens[i], left);
+                        continue; // still held
+                    }
                     emit Withdrawn(tokens[i], left);
                 }
             }
             held.remove(tokens[i]);
-            delete owed[tokens[i]];
         }
         uint256 out = USDG.balanceOf(address(this));
         netDeposits = 0;
@@ -261,7 +270,8 @@ contract AlonqVault is ReentrancyGuard {
     }
 
     /// @notice The cron sweep: the stop-loss, then one retry of a sell still owed (see `owed`), so a refused
-    /// exit doesn't leave the follower holding what the leader sold. At most one swap per call.
+    /// exit doesn't leave the follower holding what the leader sold. At most one swap per call; a token
+    /// blocked before its swap (paused, price checks, under the minimum) doesn't hold up the others.
     function maintain() external onlyExecutor nonReentrant returns (bool) {
         if (_checkStopLoss()) return true;
         if (mode == Mode.Paused || !_rules.followSells) return false;
@@ -273,8 +283,11 @@ contract AlonqVault is ReentrancyGuard {
             if (s.why == SkipReason.None) {
                 emit SellCaughtUp(token, s.amount, s.out, s.px.price);
                 if (s.emptied) held.remove(token);
+                break;
             }
-            if (s.why != SkipReason.TooSmall) break; // one swap attempt per call
+            // Still owed, by design under the minimum (already logged as SellOwed); anything else is shown.
+            if (s.why != SkipReason.TooSmall) _skipSale(token, s.why, s.px, s.deviation);
+            if (s.why == SkipReason.PriceGuard || s.why == SkipReason.ExecutionFailed) break; // a swap ran
         }
         return false;
     }
@@ -296,8 +309,8 @@ contract AlonqVault is ReentrancyGuard {
         uint256 n = held.length();
         for (uint256 i; i < n; i++) {
             address t = held.at(i);
-            TokenRegistry.Quote memory q = REGISTRY.quote(t);
-            value += PriceGuard.value(IERC20(t).balanceOf(address(this)), q.price, q.decimals);
+            (uint256 price, uint8 decimals) = REGISTRY.priceOf(t);
+            value += PriceGuard.value(IERC20(t).balanceOf(address(this)), price, decimals);
         }
     }
 
@@ -417,13 +430,29 @@ contract AlonqVault is ReentrancyGuard {
         s.emptied = IERC20(token).balanceOf(address(this)) == 0;
     }
 
-    /// @dev Sequencer, listing, corporate action, a sane answer, then LIVE / HELD / stale by the calendar and
-    /// the feed's age.
+    /// @dev The Trade Guard, in a fixed order so a skip reason says which checks passed:
+    ///   1. Token identity    buys: on the official list (a delisted token can still be sold)
+    ///   2. Asset state       the token itself isn't paused; buys: not CLOSING_ONLY / HALTED, monitor fresh
+    ///   3. Reference price   sequencer up, oracle not paused, no multiplier change, a sane price, LIVE or HELD
+    ///   4. Follower rules    sizing, per-trade cap, stock limit, cash (_buySize; sells: minimum trade)
+    ///   5. Execution price   the pool within the guard, enforced inside the swap (minOut)
+    /// Restrictions never block a sell: the follower can always follow the leader out, or exit, when the
+    /// token can move and the price checks pass.
     function _price(address token, bool isBuy) internal view returns (SkipReason, Px memory px) {
-        if (!CONFIG.sequencerUp()) return (SkipReason.SequencerDown, px);
         TokenRegistry.Quote memory q = REGISTRY.quote(token);
-        if (isBuy && !q.active) return (SkipReason.NotListed, px); // delisted tokens can still be sold
+        // 1. Token identity
+        if (isBuy && !q.active) return (SkipReason.NotListed, px);
+        // 2. Asset state
+        if (q.tokenPaused) return (SkipReason.TokenPaused, px);
+        if (isBuy) {
+            if (q.status == AssetStatus.Halted) return (SkipReason.Halted, px);
+            if (q.status == AssetStatus.ClosingOnly) return (SkipReason.ClosingOnly, px);
+            if (q.monitorStale) return (SkipReason.MonitorStale, px);
+        }
+        // 3. Reference price
+        if (!CONFIG.sequencerUp()) return (SkipReason.SequencerDown, px);
         if (q.oraclePaused) return (SkipReason.CorporateAction, px);
+        if (q.multiplierChange) return (SkipReason.MultiplierChange, px);
         if (q.price == 0) return (SkipReason.BadPrice, px);
         (bool ok, GuardMode m) = PriceGuard.mode(
             block.timestamp - q.updatedAt,
@@ -496,15 +525,24 @@ contract AlonqVault is ReentrancyGuard {
         return true;
     }
 
-    /// @dev Sell this vault's whole position in `token` within the guard. Logged as a Copied sell with trade 0.
+    /// @dev Sell this vault's whole position in `token` within the guard (stop-loss, close). Logged as a Copied
+    /// sell with trade 0, or, when it can't run, a Skipped sell with trade 0 naming why.
     function _sellAll(address token) internal returns (bool sold) {
         uint256 bal = IERC20(token).balanceOf(address(this));
         if (bal == 0) return true;
         (SkipReason why, Px memory px) = _price(token, false);
-        if (why != SkipReason.None) return false;
+        if (why != SkipReason.None) {
+            _skipSale(token, why, px, 0);
+            return false;
+        }
         uint256 minOut = PriceGuard.minUsdOut(bal, px.price, px.decimals, px.guardBps);
-        (bool ok, uint256 out,,) = _swap(false, token, bal, minOut, 0);
-        if (!ok) return false;
+        uint256 refOut = PriceGuard.minUsdOut(bal, px.price, px.decimals, 0);
+        (bool ok, uint256 out, SkipReason failed, uint256 deviation) =
+            _swap(false, token, bal, minOut, refOut);
+        if (!ok) {
+            _skipSale(token, failed, px, deviation);
+            return false;
+        }
         delete owed[token];
         emit Copied(0, leader, token, false, out, bal, px.price, px.mode, 0, bytes32(0));
         return true;
@@ -531,6 +569,12 @@ contract AlonqVault is ReentrancyGuard {
     function _skip(LeaderTrade calldata t, SkipReason reason) internal returns (Outcome) {
         emit Skipped(t.tradeId, t.leader, t.token, t.isBuy, reason, GuardMode.Live, 0, 0, t.originTx);
         return Outcome.Skipped;
+    }
+
+    /// @dev A vault sale with no leader trade behind it (stop-loss, sweep retry, close) that couldn't run.
+    /// Trade 0 and no origin transaction tell it apart from a skipped copy.
+    function _skipSale(address token, SkipReason reason, Px memory px, uint256 deviation) internal {
+        emit Skipped(0, leader, token, false, reason, px.mode, px.guardBps, deviation, bytes32(0));
     }
 
     function _skipGuard(LeaderTrade calldata t, SkipReason reason, Px memory px, uint256 deviation)

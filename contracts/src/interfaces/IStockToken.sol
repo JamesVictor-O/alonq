@@ -12,5 +12,16 @@ interface IStockToken {
 
     function uiMultiplier() external view returns (uint256);
 
+    /// @notice The multiplier from `effectiveAt` on (equal to `uiMultiplier` when no change is scheduled).
+    function newUIMultiplier() external view returns (uint256);
+
+    /// @notice When the scheduled multiplier takes effect (0: never scheduled).
+    function effectiveAt() external view returns (uint256);
+
+    /// @notice The issuer paused the token: transfers, and so any trade, revert.
+    function paused() external view returns (bool);
+
+    function tokenPaused() external view returns (bool);
+
     function balanceOfUI(address account) external view returns (uint256);
 }

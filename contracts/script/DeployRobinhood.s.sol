@@ -20,7 +20,8 @@ import { IAggregatorV3 } from "../src/interfaces/IAggregatorV3.sol";
 ///   - Uniswap v4 PoolManager / Universal Router: docs.uniswap.org/contracts/v4/deployments.
 ///   - Rialto settlement contract: Rialto's documentation.
 ///   - Callback proxy: dev.reactive.network (Robinhood Chain destination).
-/// Env: PRIVATE_KEY, FEE_RECIPIENT (optional), EXECUTOR_FUNDING, REACTIVE_FUNDING, CRON_TOPIC.
+/// Env: PRIVATE_KEY, MONITOR (required, non-zero: the stock-safety monitor's key), FEE_RECIPIENT (optional),
+/// EXECUTOR_FUNDING, REACTIVE_FUNDING, CRON_TOPIC.
 contract DeployRobinhood is DeployBase {
     // Verified: fork-tested in test/fork/UniswapV4Adapter.fork.t.sol and apps/indexer/lib/chain.ts.
     address internal constant USDG = 0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168;
@@ -53,6 +54,7 @@ contract DeployRobinhood is DeployBase {
     }
 
     function run() external {
+        address monitor = _monitorKey(); // first: nothing is deployed without the stock-safety monitor
         TokenRegistry.Seed[] memory seeds = _seeds();
 
         uint256 pk = vm.envUint("PRIVATE_KEY");
@@ -81,6 +83,7 @@ contract DeployRobinhood is DeployBase {
         if (RIALTO != address(0)) c.venues[3] = RIALTO;
         c.sequencerFeed = SEQUENCER_FEED;
         c.maxHeldAge = 72 hours;
+        c.monitor = monitor;
         c.feeRecipient = vm.envOr("FEE_RECIPIENT", address(0));
         c.feePerCopyUsd = 0; // set later with AlonqConfig.setFee (at most $0.50)
         c.batchSize = 10;
@@ -93,6 +96,12 @@ contract DeployRobinhood is DeployBase {
 
         Core memory k = _deployCore(pk, c, destFork, rnkFork);
         _write(k, c, "./deployments/robinhood-reactive.json");
+    }
+
+    /// @dev MONITOR, required on mainnet: unset or zero would deploy vaults with no monitor gate.
+    function _monitorKey() internal view returns (address monitor) {
+        monitor = vm.envOr("MONITOR", address(0));
+        require(monitor != address(0), "MONITOR must be set to the stock-safety monitor's key (non-zero)");
     }
 
     string[] internal symbols; // of the listed seeds, in order

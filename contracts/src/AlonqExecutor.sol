@@ -282,8 +282,8 @@ contract AlonqExecutor is AbstractCallback {
     /// short), fall back to the leader's balance now, amount / (balanceNow + amount), and resync the record.
     function _value(LeaderTrade calldata t) internal returns (uint256) {
         if (t.isBuy) {
-            TokenRegistry.Quote memory q = REGISTRY.quote(t.token);
-            return PriceGuard.value(t.amount, q.price, q.decimals);
+            (uint256 price, uint8 decimals) = REGISTRY.priceOf(t.token);
+            return PriceGuard.value(t.amount, price, decimals);
         }
         if (t.fraction != 0) return t.fraction > WAD ? WAD : t.fraction;
         if (t.amount == 0) return 0;

@@ -53,7 +53,26 @@ enum SkipReason {
     NotListed, // not on the official Stock Token list
     BadPrice, // the feed answered <= 0 or never updated
     SellsOff, // the follower doesn't copy sells
-    LeaderTradeSmall // the leader's buy was under the follower's minLeaderTradeUsd filter
+    LeaderTradeSmall, // the leader's buy was under the follower's minLeaderTradeUsd filter
+    TokenPaused, // the Stock Token itself is paused: it can't move, so nothing can trade it
+    ClosingOnly, // the asset is restricted to closing positions: no new buys
+    Halted, // the asset is halted: no new buys
+    MonitorStale, // the stock-safety monitor hasn't reported recently: no new buys until it does
+    MultiplierChange // a corporate-action multiplier change is close, or the price hasn't caught up with it
+}
+
+/// @notice An asset's execution status, from the most restrictive source. Both restrictions block new copy
+/// buys; neither blocks sells, which still pass every other check (and need the token itself to be movable).
+enum AssetStatus {
+    Active,
+    ClosingOnly,
+    Halted
+}
+
+/// @notice Who restricted an asset. Each source keeps its own restriction; one never clears another's.
+enum RestrictionSource {
+    Manual, // the registry owner
+    Monitor // the offchain stock-safety monitor (restrict-only key)
 }
 
 library RulesLib {

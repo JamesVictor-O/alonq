@@ -71,6 +71,7 @@ contract DeployDev is DeployBase {
         c.sequencerFeed = address(sequencer);
         c.maxHeldAge = 72 hours;
         c.feePerCopyUsd = 0; // testnet: free
+        c.monitor = vm.envOr("MONITOR", address(0)); // optional on testnets
         c.batchSize = 10;
         c.termsVersion = 1;
         c.blockedCountries = _blocked();
