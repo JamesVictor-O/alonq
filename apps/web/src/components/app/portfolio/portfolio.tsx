@@ -1,9 +1,8 @@
 "use client";
-
 import Link from "next/link";
 import { useAccount } from "wagmi";
-import { formatUnits, type Address } from "viem";
-import { Banknote, ChartPie, TrendingUp, Wallet } from "lucide-react";
+import { formatUnits, zeroAddress, type Address } from "viem";
+import { ArrowRight, Banknote, ChartPie, TrendingUp, Wallet } from "lucide-react";
 import { twMerge } from "tailwind-merge";
 import { Mark } from "@/components/brand/logo";
 import { fmtUsd, shortAddr } from "@/lib/format";
@@ -132,6 +131,7 @@ function Body({ vaults }: { vaults: VaultView[] }) {
   ].filter((s) => s.value > 0n);
 
   const live = vaults.filter((v) => !(v.value === 0n && v.netDeposits === 0n));
+  const closed = vaults.filter((v) => v.value === 0n && v.netDeposits === 0n);
 
   return (
     <>
@@ -200,8 +200,8 @@ function Body({ vaults }: { vaults: VaultView[] }) {
       </section>
 
       <section data-anim="card" className="rounded-[24px] bg-card p-5 sm:p-7">
-        <h2 className="m-0 mb-1 text-[19px] font-semibold">By trader</h2>
-        <p className="m-0 mb-4 text-[14px] text-muted">How each vault is doing since you funded it.</p>
+        <h2 className="m-0 mb-1 text-[19px] font-semibold">Your vaults</h2>
+        <p className="m-0 mb-4 text-[14px] text-muted">How each vault is doing since you funded it. Open one to deposit, withdraw, change its rules or pause it.</p>
         <ul className="m-0 flex list-none flex-col p-0">
           {live.map((v) => {
             const pnl = v.value - v.netDeposits;
@@ -228,12 +228,45 @@ function Body({ vaults }: { vaults: VaultView[] }) {
                     </div>
                   )}
                 </div>
+                <VaultLink href={`/vaults/${v.address}`} label="Manage vault" />
               </li>
             );
           })}
         </ul>
-        {live.length === 0 && <p className="m-0 text-[15px] text-muted">All your vaults are closed.</p>}
+        {live.length === 0 && <p className="m-0 text-[15px] text-muted">You have no open vaults.</p>}
+
+        {closed.length > 0 && (
+          <>
+            <h3 className="m-0 mb-1 mt-8 text-[15px] font-semibold">Closed vaults</h3>
+            <p className="m-0 mb-3 text-[13.5px] text-muted">Emptied and withdrawn. Their history and rules are still on the vault page.</p>
+            <ul className="m-0 flex list-none flex-col p-0">
+              {closed.map((v) => (
+                <li key={v.address} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-hairline py-3 first:border-t-0">
+                  <LeaderTile vault={v} className="size-9 rounded-xl text-[14px]" />
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                    <span className="truncate font-semibold">{v.leaderName || (v.leader !== zeroAddress ? shortAddr(v.leader) : "No trader")}</span>
+                    <StatusLabel vault={v} />
+                    <span className="font-mono text-[12.5px] text-muted">{shortAddr(v.address)}</span>
+                  </div>
+                  <VaultLink href={`/vaults/${v.address}`} label="View vault" />
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
       </section>
     </>
+  );
+}
+
+/** The way into a vault's own page, where it's managed. */
+function VaultLink({ href, label }: { href: string; label: string }) {
+  return (
+    <Link
+      href={href}
+      className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-2xl border-2 border-forest px-4 text-[14px] font-semibold hover:bg-forest hover:text-volt"
+    >
+      {label} <ArrowRight size={16} strokeWidth={1.8} />
+    </Link>
   );
 }

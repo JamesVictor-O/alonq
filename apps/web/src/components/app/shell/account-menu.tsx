@@ -57,18 +57,16 @@ export function AccountMenu({ network = true }: { network?: boolean }) {
 
   return (
     <div ref={ref} className="relative flex items-center gap-3">
-      {network && (
-      <button
-        type="button"
-        onClick={() => (wrong ? switchChain({ chainId: target.id }) : setOpen((o) => !o))}
-        title={wrong ? `Switch to ${target.name}` : undefined}
-        className={twMerge(
-          "hidden items-center rounded-full px-3 py-1.5 text-[13px] font-medium md:flex",
-          wrong ? "bg-persimmon/15 text-persimmon-ink hover:bg-persimmon/25" : "bg-canvas",
-        )}
-      >
-        {wrong ? (isPending ? "Check your wallet…" : "Wrong network · Switch") : target.name}
-      </button>
+      {/* Only when it needs action: on the right network the header shows no network name. */}
+      {network && wrong && (
+        <button
+          type="button"
+          onClick={() => switchChain({ chainId: target.id })}
+          title={`Switch to ${target.name}`}
+          className="hidden items-center rounded-full bg-persimmon/15 px-3 py-1.5 text-[13px] font-medium text-persimmon-ink hover:bg-persimmon/25 md:flex"
+        >
+          {isPending ? "Check your wallet…" : "Wrong network · Switch"}
+        </button>
       )}
 
       <button
