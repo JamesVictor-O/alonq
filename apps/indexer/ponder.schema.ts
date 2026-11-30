@@ -81,14 +81,16 @@ export const vault = onchainTable(
 /**
  * A vault's copy log: a copy (with the guard mode and latency), a skip with its reason (and, for the price
  * guard, how far off the pool was), a failed vault call, the stop-loss firing, or the vault closing. Sales with
- * trade ID 0 (the stop-loss or close selling everything) are folded into their stop/closed row.
+ * trade ID 0 (the stop-loss or close selling everything) are folded into their stop/closed row; one that couldn't
+ * run (a Skipped event with trade ID 0: stop-loss, sweep retry or close) is an `unsold` row with its reason, and
+ * a token a close couldn't send (WithdrawFailed) is a `kept` row.
  */
 export const vaultActivity = onchainTable(
   "vault_activity",
   (t) => ({
     id: t.text().primaryKey(), // `${tx}-${logIndex}`
     vault: t.hex().notNull(),
-    kind: t.text().notNull(), // copied | skipped | failed | stop | closed
+    kind: t.text().notNull(), // copied | skipped | failed | stop | closed | unsold | kept
     tradeId: t.bigint(),
     leader: t.hex(),
     isBuy: t.boolean(),

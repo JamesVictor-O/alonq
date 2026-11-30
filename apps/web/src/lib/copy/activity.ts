@@ -4,7 +4,7 @@ import { weekendClosed } from "./engine";
  * Copy activity from contract events, in plain words. The indexer stores the events; these functions say what
  * they mean. Nothing here invents a reason or a number the contracts didn't emit.
  *
- * Sources (contracts/src): AlonqVault Copied / Skipped / StopLossTriggered / FeeCharged / Closed,
+ * Sources (contracts/src): AlonqVault Copied / Skipped / StopLossTriggered / FeeCharged / Closed / WithdrawFailed,
  * AlonqExecutor CopyFailed and TradeProcessed (the leader's side), and AlonqReactive TransferIgnored.
  */
 
@@ -27,10 +27,19 @@ export const SKIP_REASONS = [
   "BadPrice",
   "SellsOff",
   "LeaderTradeSmall",
+  "TokenPaused",
+  "ClosingOnly",
+  "Halted",
+  "MonitorStale",
+  "MultiplierChange",
 ] as const;
 export type SkipReason = (typeof SKIP_REASONS)[number];
 
-export type ActivityKind = "copied" | "skipped" | "failed" | "transfer" | "stop" | "closed";
+/**
+ * `unsold`: a vault sale with no leader trade behind it (stop-loss, a retry of an owed sell, or a close) that
+ * couldn't run; the contracts log it as Skipped with trade ID 0. `kept`: a token a close couldn't send (paused).
+ */
+export type ActivityKind = "copied" | "skipped" | "failed" | "transfer" | "stop" | "closed" | "unsold" | "kept";
 type Hex = `0x${string}`;
 
 /** One row as the indexer serves it. Amounts are integer strings in token units. */
@@ -127,7 +136,17 @@ export function skipReasonText(
       return "the price feed gave no valid price";
     case "SellsOff":
       return "you don't copy sells";
-    case "LeaderTradeSmall": {
+    case "TokenPaused":
+      return "the issuer paused this Stock Token, so it can't be traded";
+    case "ClosingOnly":
+      return "this stock is closing-only: no new buys";
+    case "Halted":
+      return "trading in this stock is halted: no new buys";
+    case "MonitorStale":
+      return "ALONQ's stock-safety check hasn't reported recently, so new buys wait";
+    case "MultiplierChange":
+      return "a share split or dividend adjustment is close, so the price can't be trusted yet";
+        case "LeaderTradeSmall": {
       const who = ctx.leaderName ?? "The leader";
       const size = r.leaderValue ? money(r.leaderValue) : null;
       const filter = ctx.minLeaderTradeUsd ? money(ctx.minLeaderTradeUsd) : null;
@@ -191,6 +210,20 @@ export function describe(r: ActivityRow, leaderName = "The leader", minLeaderTra
       };
     case "closed":
       return { side: null, stock: null, leaderSize: null, result: `Closed: sold everything and sent ${money(r.usdg ?? "0")} to your wallet`, tone: "closed" };
+    case "unsold": {
+      const why = skipReasonText(r, { leaderName, minLeaderTradeUsd });
+      return { side: "Sell", stock, leaderSize: null, result: `Couldn't sell: ${why ?? "the sale couldn't run"}`, tone: "skipped" };
+    }
+    case "kept": {
+      const amount = r.tokens && r.tokenDecimals !== null ? `${qty(r.tokens, r.tokenDecimals)} ` : "";
+      return {
+        side: null,
+        stock,
+        leaderSize: null,
+        result: `Kept in your vault: ${amount}${stock ?? "a Stock Token"} couldn't be sent (the token is paused) · withdraw it once it can move`,
+        tone: "closed",
+      };
+    }
   }
 }
 

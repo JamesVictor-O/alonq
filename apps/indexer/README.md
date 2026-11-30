@@ -51,6 +51,23 @@ The web app reads it at `INDEXER_URL` (default `http://localhost:42069`). Re-syn
 swap is fetched once to learn who traded. On the public RPC, 30 days takes most of a day; a dedicated RPC takes
 hours. After that it follows the chain live.
 
+## Stock-safety monitor
+
+`scripts/stock-monitor.ts` mirrors Robinhood's asset API into `TokenRegistry`'s monitor restrictions and posts a
+heartbeat after every full cycle (policy in `lib/monitor-policy.ts`). Run it beside the indexer:
+
+```bash
+TOKEN_REGISTRY=0x… pnpm --filter indexer stock-monitor                   # dry run: prints the plan
+TOKEN_REGISTRY=0x… MONITOR_PRIVATE_KEY=0x… pnpm --filter indexer stock-monitor --send
+```
+
+Keep `INTERVAL` (default 300 s) well under the registry's `maxMonitorAge` (default 1 hour). If it stops, vaults
+refuse new buys once its last report is older than that; sells carry on. Each heartbeat is dated from the API
+response's `Age` and `Date` headers; a cached response it can't date, or data older than `MAX_DATA_AGE`
+(default 600 s, must be under `maxMonitorAge`), fails the cycle with no heartbeat. Duplicate, malformed or missing
+tokens are restricted (`CLOSING_ONLY`); a mostly malformed response fails the cycle. Its key can only restrict tokens, clear
+its own restrictions and post heartbeats, so keep it separate from the deployer key.
+
 ## Deploy
 
 Any Node host with Postgres (Railway, Render, Fly): set `DATABASE_URL`, the RPC and `SWAPS_FROM_DAYS`, then run

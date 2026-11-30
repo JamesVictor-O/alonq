@@ -99,6 +99,40 @@ ALONQ gives each follower a **personal vault** and turns copy trading into an **
 
 On a memecoin, the "price" is whatever the pool says, so a leader can pump it, let followers buy the top, and sell into them. **A Stock Token has an outside reference: the real share price from Chainlink, which no onchain trader can move.** If a leader pushes the pool 3% above NVDA, follower buys fail the band and are logged as skips. This is why ALONQ starts with stocks.
 
+<a id="trade-guard"></a>
+
+### The Trade Guard
+
+Reactive watches the market activity. ALONQ watches the conditions under which that activity is safe to follow.
+
+Every leader trade Reactive delivers goes through the same deterministic policy inside each follower's vault, in a fixed order, before anything is swapped. The first check that fails is the skip reason, so the reason alone tells you which checks passed:
+
+| # | Check | Source | Fails as |
+|---|---|---|---|
+| 1 | **Token identity**: the official Stock Token contract (buys; a delisted token can still be sold) | `TokenRegistry`, 48h timelock to add | `NotListed` |
+| 2 | **Asset state**: the token itself isn't paused; for buys, the asset isn't `CLOSING_ONLY` or `HALTED`, and the stock-safety monitor has reported recently | The token's `paused()`; `TokenRegistry` restrictions and heartbeat | `TokenPaused` · `ClosingOnly` · `Halted` · `MonitorStale` |
+| 3 | **Reference price**: sequencer up, oracle not paused, no multiplier change within 24h (or one the feed hasn't caught up with), a sane price, fresh or a valid held price | Chainlink feed and sequencer feed; the token's `oraclePaused()`, `newUIMultiplier()`, `effectiveAt()` | `SequencerDown` · `CorporateAction` · `MultiplierChange` · `BadPrice` · `StalePrice` |
+| 4 | **Follower rules**: copy size, per-trade cap, stock limit (the copy is reduced to fit, and skipped only if what's left is under the minimum), cash | The vault's rules | `TooSmall` · `PerTradeCap` · `StockLimit` · `NoCash` · `LeaderTradeSmall` |
+| 5 | **Execution price**: the pool within the follower's band of the Chainlink price, enforced inside the swap | `minOut` | `PriceGuard` |
+
+`TokenRegistry.quote(token)` returns every condition in checks 1–3 in one read, so the app's per-stock status and the vault's decision can't disagree.
+
+**Restrictions block new buys and nothing else.** A `CLOSING_ONLY` or `HALTED` asset can still be sold, by a copied sell, the stop-loss or the owner's exit, as long as the token can move and the price checks pass. No restriction ever liquidates a position.
+
+**The stock-safety monitor** ([`apps/indexer/scripts/stock-monitor.ts`](apps/indexer/scripts/stock-monitor.ts)) reads Robinhood's asset API (asset status, whole-share trading capability per session, pending multipliers) and mirrors it into the registry. An inactive asset, or one untradable in every session, is `HALTED`. A session restriction, a pending multiplier, a missing or unknown field, or a token the API no longer lists is `CLOSING_ONLY`. Its key is deliberately weak:
+
+- It can restrict a listed token, clear **its own** restriction, and post a heartbeat. Nothing else: it can't list tokens, change rules, trade, withdraw, touch a vault, or clear a restriction from another source.
+- Sources are independent. The owner's manual restriction and the monitor's are stored separately and the most restrictive applies. Conditions the chain already knows (token paused, oracle paused, multiplier change) are read live and can't be cleared by any key.
+- It fails safe. Each heartbeat carries the API data's time, not the time the monitor ran. The API body has no timestamp and is served through a CDN, so the monitor dates the data from the response's `Age` and `Date` headers. A cached response it can't date, malformed headers, data older than `MAX_DATA_AGE` (default 10 minutes), a mostly malformed response, or any failed transaction means no heartbeat. If none is newer than `maxMonitorAge` (default 1 hour), vaults refuse new buys until it reports again. Sells carry on.
+- It fails closed per token. A token the API omits, lists twice (`DUPLICATE_ENTRY`) or describes in an unexpected shape (`MALFORMED`) is `CLOSING_ONLY`, and so is a restriction in any trading session, including sessions the policy doesn't know yet. One bad entry doesn't stop the others.
+- Every restriction and clearance emits `RestrictionSet` / `RestrictionCleared` with the token, source, status, reason and sender.
+
+**The owner's override.** The owner can rotate the monitor key at any time, so a lost or compromised key is replaced in one transaction. The old key is revoked at once, and the new key inherits the monitor's restrictions and can clear them. That means the owner can also clear monitor restrictions by rotating to a key it holds. It's deliberate (no timelock, so recovery is fast) and auditable: `MonitorChanged(previous, monitor)`, then `RestrictionCleared` with `source = Monitor` and `by` = the new key. The owner can never remove the monitor, turn off its freshness check, or renounce ownership (which would leave a lost key unreplaceable).
+
+**Known limitation.** The token's own pause and multiplier state are read with `try`: a token without those methods reads as unpaused with no multiplier change. Every official Stock Token has them (checked against the deployed implementation), and a new token can only be listed after the 48-hour timelock.
+
+**When a sale can't run.** Copied sells that are blocked are logged as `Skipped` with their trade. Vault sales with no leader trade behind them (the stop-loss, a sweep retrying an owed sell, an owner's close) are logged as `Skipped` with trade ID 0 and no origin transaction, and the app shows them as "Couldn't sell", not as skipped copies. A close that can't sell or send a token (a paused token) leaves it in the vault (`WithdrawFailed`) and still withdraws everything else.
+
 ---
 
 <a id="why-reactive"></a>
@@ -281,7 +315,9 @@ Leader fee (v1)  fee = (vaultValue − netDeposits − highWaterMark) × feeBps,
 
 ### Skip reasons
 
-`Paused` · `SellsOff` · `Stopped` · `NotListed` · `TooSmall` · `LeaderTradeSmall` · `PerTradeCap` · `StockLimit` · `NoCash` · `NotHeld` · `PriceGuard` · `StalePrice` · `BadPrice` · `SequencerDown` · `CorporateAction` · `ExecutionFailed`
+`Paused` · `SellsOff` · `Stopped` · `NotListed` · `TokenPaused` · `ClosingOnly` · `Halted` · `MonitorStale` · `SequencerDown` · `CorporateAction` · `MultiplierChange` · `BadPrice` · `StalePrice` · `TooSmall` · `LeaderTradeSmall` · `PerTradeCap` · `StockLimit` · `NoCash` · `NotHeld` · `PriceGuard` · `ExecutionFailed`
+
+They follow the [Trade Guard](#trade-guard)'s order.
 
 Each one is shown in the app in plain words, next to its transaction.
 
@@ -295,6 +331,13 @@ Each one is shown in the app in plain words, next to its transaction.
 | Leader pumps the pool and dumps on followers | Chainlink price band on every swap, per-trade cap, copy size from the feed price rather than the leader's fill, leaders paid only on follower profit |
 | Thin liquidity | Band applies to the executed price; skip instead of a bad fill |
 | Stale weekend prices, paused feeds | Freshness check, market-closed rule |
+| An asset becomes inactive, closing-only or untradable | The stock-safety monitor restricts it in `TokenRegistry`; vaults stop new buys, positions are preserved and stay sellable ([Trade Guard](#trade-guard)) |
+| Split or dividend: the multiplier and the price disagree | No copies within 24h of a scheduled multiplier change, or after one until the Chainlink feed has updated |
+| The monitor stops reporting | Its heartbeat goes stale after `maxMonitorAge`: new buys stop until it's back |
+| The monitor key is stolen | It can only restrict listed tokens and clear its own restrictions: the worst case is no new buys. It can't list tokens, change rules, trade, withdraw or clear another source's restriction; the owner rotates it |
+| The monitor reports old data as fresh | The heartbeat is dated from the API response's `Age` and `Date` headers; an undatable cached response or data over `MAX_DATA_AGE` posts no heartbeat |
+| The owner overrides the monitor | Possible by rotating the key (fast recovery, no timelock), and visible as `MonitorChanged` followed by `RestrictionCleared` from the new key |
+| A paused token blocks the owner's exit | A close leaves an immovable token in the vault and withdraws everything else |
 | Spoofed callbacks | Executor accepts only the callback proxy, and only when the first argument equals the ALONQ reactive contract |
 | ALONQ team or executor misbehaves | Vaults expose only bounded executor functions, swaps can only return tokens to the vault, no admin withdrawal path, owner can always withdraw |
 | Gifts read as trades | Only venue transfers count; others are logged as `TransferIgnored` |
@@ -452,6 +495,27 @@ CI runs `forge fmt --check`, `forge build` and `forge test` on every push and pu
 | `test_smallScaleOutsAddUpUntilTheyClearTheMinimum` | Sells under the $5 minimum accumulate instead of being lost |
 | `test_aNewSubscriptionForgetsTheOldRecord`, `test_anUnknownPositionFallsBackToTheBalanceAndResyncs` | The leader's recorded position resets on re-subscription and resyncs when it's wrong |
 
+[`StockSafety.t.sol`](contracts/test/StockSafety.t.sol) covers the Trade Guard's asset checks and the monitor:
+
+| Test | What it proves |
+|---|---|
+| `test_monitorKeyCant…` (4 tests), `test_nobodyButTheMonitorKeyCanUseTheMonitorFunctions` | The monitor key can't list or remove tokens, set the owner's restrictions, rotate itself, trade, withdraw, change a vault or drive the executor; nobody else can act as the monitor |
+| `test_theWorstAMonitorCanDoIsStopNewBuys` | A hostile restriction blocks buys only: holdings untouched, sells copied, the owner withdraws |
+| `test_aStaleMonitorStopsNewBuys_sellsCarryOn`, `test_staleness_isMeasuredFromTheDataTime_notTheTransaction`, `test_heartbeatsOnlyMoveForward_andNeverAheadOfTheChain` | Stale data stops buys; heartbeats can't be faked forward |
+| `test_theMostRestrictiveSourceWins`, `test_theMonitorClearingItsRestrictionLeavesTheOwners`, `test_noKeyCanClearAnOraclePause`, `test_noKeyCanClearATokenPause` | Restriction sources are independent |
+| `test_closingOnly_blocksBuys_followsSells`, `test_halted_sellsStillFaceEveryOtherCheck`, `test_aRestrictionNeverLiquidates`, `test_aStaleMonitorDoesntBlockAnOwnersExit` | Sells are independent of restrictions, and nothing is liquidated |
+| `test_aMultiplierChangeBlocksCopiesAroundIt` | No copies around a split until the price has caught up |
+
+[`StockSafetyEdges.t.sol`](contracts/test/StockSafetyEdges.t.sol) holds the regressions from the security review:
+- **Multiplier timing:** a feed round in the same second as the change doesn't clear the guard, a held feed keeps blocking until a real update, and the 24-hour window edges.
+- **Every sale path under a block:** copied sells (owed, then retried), stop-loss and close, each logging its reason with trade ID 0.
+- **A paused token at close:** it stays in the vault while the rest is withdrawn.
+- **Owed sells across tokens:** a token blocked before its swap doesn't hold up the others, one swap per vault per sweep, never more than is owed.
+- **Ownership and the monitor key:** the old key is revoked at rotation, the owner's override is logged, ownership can't be renounced.
+- **Mainnet deploy:** it refuses a zero `MONITOR`.
+
+The monitor's policy is unit-tested in [`apps/indexer/lib/monitor-policy.test.ts`](apps/indexer/lib/monitor-policy.test.ts), including cached and stale responses, duplicate addresses, unknown trading sessions and malformed entries. Against the live API in November 2026 it marks all 205 Stock Tokens `ACTIVE`.
+
 The other tests use synthetic logs. The replay of real Robinhood Chain transactions described in [Trade identification](#trade-identification) found gaps they don't cover; fixtures from those transactions come with the fix.
 
 ---
@@ -471,6 +535,7 @@ Honest progress, updated as we build.
 | `AlonqExecutor`: callback auth, trade valuation, batching with per-vault gas cap, follower lists, leader position snapshots, sweep | Built, tested |
 | `AlonqVault`: rules, sizing, price band, exposure cap, market-closed rule, stop-loss, sells-only/pause, close and withdraw | Built, tested |
 | Sell copies against divergent histories: fraction fixed at detection, owed sells carried and retried | Built, tested (24 cases); not yet deployed (needs the redeploy) |
+| Trade Guard and stock-safety monitor: ordered checks, asset restrictions by source, restrict-only monitor key with heartbeat, multiplier-change rule | Built, tested (28 contract cases, 11 policy cases); not yet deployed. App status card per stock not started |
 | `AlonqVaultFactory`: one-transaction create + deposit + rules + follow | Built, tested |
 | `TokenRegistry` (timelock, scaled prices, staleness and oracle-pause checks), `LeaderRegistry` | Built, tested |
 | `UniswapV4Swap` adapter (PoolManager direct, multi-hop), fork-tested on Robinhood mainnet: 8 real copies in one callback, 2.2M gas | Built, tested |

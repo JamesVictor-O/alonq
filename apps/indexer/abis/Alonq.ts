@@ -63,6 +63,14 @@ export const VaultAbi = [
     ],
   },
   { type: "event", name: "Closed", inputs: [{ name: "usdgOut", type: "uint256", indexed: false }] },
+  {
+    type: "event",
+    name: "WithdrawFailed",
+    inputs: [
+      { name: "token", type: "address", indexed: true },
+      { name: "amount", type: "uint256", indexed: false },
+    ],
+  },
 ] as const;
 
 export const ExecutorAbi = [

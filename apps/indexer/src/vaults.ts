@@ -39,10 +39,12 @@ ponder.on("Vault:Copied", async ({ event, context }) => {
 ponder.on("Vault:Skipped", async ({ event, context }) => {
   const a = event.args;
   await token(context, a.token);
+  // Trade 0: no leader trade behind it. A vault sale (stop-loss, sweep retry, close) that couldn't run, not a copy.
+  const sale = a.tradeId === 0n;
   await context.db.insert(vaultActivity).values({
     ...where(event),
-    kind: "skipped",
-    tradeId: a.tradeId,
+    kind: sale ? "unsold" : "skipped",
+    tradeId: sale ? null : a.tradeId,
     leader: a.leader,
     isBuy: a.isBuy,
     token: a.token,
@@ -64,6 +66,11 @@ ponder.on("Vault:FeeCharged", async ({ event, context }) => {
 
 ponder.on("Vault:StopLossTriggered", async ({ event, context }) => {
   await context.db.insert(vaultActivity).values({ ...where(event), kind: "stop", usdg: event.args.value, floor: event.args.floor });
+});
+
+ponder.on("Vault:WithdrawFailed", async ({ event, context }) => {
+  await token(context, event.args.token);
+  await context.db.insert(vaultActivity).values({ ...where(event), kind: "kept", token: event.args.token, tokens: event.args.amount });
 });
 
 ponder.on("Vault:Closed", async ({ event, context }) => {

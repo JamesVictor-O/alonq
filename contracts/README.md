@@ -35,3 +35,11 @@ trade is detected, from its record of the leader's position. The executor seeds 
 `LeaderPosition` events when a leader gets their first follower, and `syncLeader` resyncs it. Each vault
 carries `owed[token]`, the sells it couldn't complete yet, and `maintain()` (the cron sweep) retries them.
 `test/SellDivergence.t.sol` covers the divergent histories.
+
+**Trade Guard and stock safety.** `TokenRegistry` keeps each asset's restrictions (`CLOSING_ONLY`, `HALTED`) per
+source: the owner (`restrict` / `clearRestriction`) and a restrict-only monitor key (`monitorRestrict` /
+`monitorClear` / `heartbeat`). `quote()` adds the token's own pause and multiplier state and the monitor's
+freshness. `AlonqVault._price` applies them in a fixed order; restrictions and a stale monitor block buys only.
+Deploys set the key with `MONITOR` (required and non-zero in `DeployRobinhood`). The owner can rotate the key
+(and so clear monitor restrictions, logged as `MonitorChanged` then `RestrictionCleared`) but can't remove it or
+renounce ownership. `test/StockSafety.t.sol` and `test/StockSafetyEdges.t.sol` cover it.

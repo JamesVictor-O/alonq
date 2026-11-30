@@ -90,3 +90,27 @@ group("activity", () => {
     expect(describe({ ...base, kind: "closed", usdg: "101500000" }).result).toBe("Closed: sold everything and sent $101.50 to your wallet");
   });
 });
+
+group("stock safety and vault sales", () => {
+  it("names the Trade Guard's new reasons, in the contract's order", () => {
+    expect(SKIP_REASONS.slice(17)).toEqual(["TokenPaused", "ClosingOnly", "Halted", "MonitorStale", "MultiplierChange"]);
+    const skip = (name: (typeof SKIP_REASONS)[number]) => describe({ ...base, kind: "skipped", reason: SKIP_REASONS.indexOf(name) }).result;
+    expect(skip("ClosingOnly")).toBe("Skipped: this stock is closing-only: no new buys");
+    expect(skip("Halted")).toBe("Skipped: trading in this stock is halted: no new buys");
+    expect(skip("MonitorStale")).toMatch(/stock-safety check hasn't reported recently/);
+    expect(skip("MultiplierChange")).toMatch(/split or dividend adjustment/);
+    expect(skip("TokenPaused")).toMatch(/paused this Stock Token/);
+  });
+
+  it("a vault sale that couldn't run is not shown as a skipped copy", () => {
+    const d = describe({ ...base, kind: "unsold", tradeId: null, isBuy: false, reason: SKIP_REASONS.indexOf("MultiplierChange"), leaderValue: null });
+    expect(d.result).toBe("Couldn't sell: a share split or dividend adjustment is close, so the price can't be trusted yet");
+    expect(d.result).not.toMatch(/^Skipped/);
+    expect(d.leaderSize).toBeNull();
+  });
+
+  it("a token a close couldn't send stays in the vault", () => {
+    const d = describe({ ...base, kind: "kept", tradeId: null, isBuy: null, tokens: "2000000000000000000" });
+    expect(d.result).toMatch(/^Kept in your vault: 2 NVDA couldn't be sent \(the token is paused\)/);
+  });
+});

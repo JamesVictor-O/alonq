@@ -8,6 +8,7 @@
     "start": "ponder start",
     "codegen": "ponder codegen",
     "sync-markets": "tsx scripts/sync-markets.ts",
+    "stock-monitor": "tsx scripts/stock-monitor.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "dev:once": "ponder dev"
