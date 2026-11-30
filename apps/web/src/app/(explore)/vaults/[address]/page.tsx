@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { getAddress, isAddress } from "viem";
 import { WalletGate } from "@/components/app/shell/app-shell";
 import { VaultPage } from "@/components/vault/vault-page";
+import { LoaderFallback } from "@/components/loader/shape-loader";
 
 type Props = { params: Promise<{ address: string }> };
 
@@ -11,7 +12,7 @@ export const metadata: Metadata = { title: "Vault" };
 
 export default function Page({ params }: Props) {
   return (
-    <Suspense fallback={<div className="mx-auto h-60 max-w-[1180px] animate-pulse rounded-[24px] bg-card" />}>
+    <Suspense fallback={<LoaderFallback label="Loading vault" className="mx-auto max-w-[1180px]" />}>
       <Vault params={params} />
     </Suspense>
   );

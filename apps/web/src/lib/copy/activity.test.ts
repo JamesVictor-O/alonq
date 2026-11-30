@@ -109,6 +109,15 @@ group("stock safety and vault sales", () => {
     expect(d.leaderSize).toBeNull();
   });
 
+  it("repeat tries are one row with a count, and say how the episode ended", () => {
+    const row = { ...base, kind: "unsold" as const, tradeId: null, isBuy: false, reason: SKIP_REASONS.indexOf("TokenPaused"), leaderValue: null };
+    expect(describe({ ...row, attempts: 1 }).result).toBe("Couldn't sell: the issuer paused this Stock Token, so it can't be traded");
+    expect(describe({ ...row, attempts: 9 }).result).toMatch(/ · tried 9 times$/);
+    expect(describe({ ...row, attempts: 9, resolution: "sold" }).result).toMatch(/ · tried 9 times · sold later$/);
+    expect(describe({ ...row, attempts: 2, resolution: "withdrawn" }).result).toMatch(/ · you withdrew it$/);
+    expect(describe({ ...row, attempts: 3, resolution: "reason_changed" }).result).toMatch(/ · then held up for another reason$/);
+  });
+
   it("a token a close couldn't send stays in the vault", () => {
     const d = describe({ ...base, kind: "kept", tradeId: null, isBuy: null, tokens: "2000000000000000000" });
     expect(d.result).toMatch(/^Kept in your vault: 2 NVDA couldn't be sent \(the token is paused\)/);

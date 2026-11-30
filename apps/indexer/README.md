@@ -63,9 +63,25 @@ TOKEN_REGISTRY=0x… MONITOR_PRIVATE_KEY=0x… pnpm --filter indexer stock-monit
 
 Keep `INTERVAL` (default 300 s) well under the registry's `maxMonitorAge` (default 1 hour). If it stops, vaults
 refuse new buys once its last report is older than that; sells carry on. Each heartbeat is dated from the API
-response's `Age` and `Date` headers; a cached response it can't date, or data older than `MAX_DATA_AGE`
+response's `Date` header (required: a missing or malformed one fails the cycle) less any `Age`; a cached
+response it can't date, or data older than `MAX_DATA_AGE`
 (default 600 s, must be under `maxMonitorAge`), fails the cycle with no heartbeat. Duplicate, malformed or missing
-tokens are restricted (`CLOSING_ONLY`); a mostly malformed response fails the cycle. Its key can only restrict tokens, clear
+tokens are restricted (`CLOSING_ONLY`); a mostly malformed response fails the cycle.
+
+Each cycle logs the response's `x-cache`, `Age`, `Date` and `Cache-Control`. In November 2026 every request was a
+CloudFront miss (18 of 18, with and without compression) with a `Date` matching the request and no `Age` or
+`Cache-Control`: the endpoint isn't being cached, so data is dated to the request. Cache hits have never been
+observed, so how the CDN dates them is untested against the real service; the monitor refuses a hit it can't date.
+**Required before mainnet:** run the monitor in dry-run mode for at least 48 hours across a weekend and a market open, and
+confirm from its logs that every response is a miss, or a hit with an `Age`; that `Date` stays within a few
+seconds of the monitor's clock (keep the host on NTP); and that no cycle failed unexpectedly. Then alert on any
+cycle without a heartbeat and on `monitorAsOf` older than half of `maxMonitorAge`.
+
+**Blocked vault sales.** The sweep retries a blocked sale every few hours. Every try is stored in
+`vault_sale_attempt`; the activity list shows one `unsold` row per vault, token and reason (`attempts`, the last
+try), resolved as `sold`, `withdrawn` (none left after a withdrawal) or `reason_changed`. The rule is one pure
+function (lib/unsold.ts `step`): each vault/token pair remembers the last event applied (`sale_state`), so a
+replayed or older event can't add a try, reopen an episode or resolve a newer one. Its key can only restrict tokens, clear
 its own restrictions and post heartbeats, so keep it separate from the deployer key.
 
 ## Deploy

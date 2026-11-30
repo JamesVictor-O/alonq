@@ -6,6 +6,8 @@ import type { Address } from "viem";
 import { describe, type ActivityRow } from "@/lib/copy/activity";
 import { shortAddr } from "@/lib/format";
 import { explorer } from "@/components/copy/ui";
+import { ShapeLoader } from "@/components/loader/shape-loader";
+import { useShowLoader } from "@/components/loader/loading-area";
 
 const time = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
@@ -32,6 +34,9 @@ export function ActivityTable({
   loading?: boolean;
   error?: string | null;
 }) {
+  // While the first rows load: the loader after 150ms, then kept at least 400ms (no flash, no flicker).
+  const waiting = !!loading && !rows && !error;
+  const showLoader = useShowLoader(waiting);
   if (error)
     return (
       <p className="m-0 rounded-2xl bg-butter/40 px-4 py-3 text-[14px]">
@@ -39,7 +44,12 @@ export function ActivityTable({
         chain, so they&apos;re current.
       </p>
     );
-  if (loading && !rows) return <div className="h-24 animate-pulse rounded-2xl bg-canvas" />;
+  if (waiting || showLoader)
+    return (
+      <div aria-busy="true" className="grid min-h-[160px] place-items-center">
+        {showLoader && <ShapeLoader label="Loading activity" />}
+      </div>
+    );
   if (!rows || rows.length === 0) return <p className="m-0 py-6 text-center text-[15px] text-muted">{empty}</p>;
   return (
     <div className="-mx-1 overflow-x-auto px-1">

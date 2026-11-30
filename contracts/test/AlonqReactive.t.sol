@@ -27,7 +27,8 @@ contract AlonqReactiveTest is Fixture {
 
     function test_constructorSubscribesToTheExecutorAndCronOnly() public view {
         assertEq(sys.subscriptions(), 5, "executor x4 + cron");
-        assertEq(rc.batchSize(), 10);
+        assertEq(rc.batchSize(), 4, "the verified copy callback size");
+        assertEq(rc.MAX_BATCH(), 4, "and the most setBatchSize allows");
     }
 
     function test_firstFollowerSubscribesExactlyTwoAnyContractTransferFilters() public {
@@ -103,8 +104,8 @@ contract AlonqReactiveTest is Fixture {
         assertEq(t.originBlock, block.number);
         assertEq(t.tradeId, 1);
         assertEq(cursor, 0);
-        assertEq(count, 10);
-        assertEq(planned, 10);
+        assertEq(count, 4);
+        assertEq(planned, 4);
     }
 
     function test_aSellToTheVenueIsASell() public {
@@ -142,17 +143,17 @@ contract AlonqReactiveTest is Fixture {
 
     // ---------------------------------------------------------------------------- fan-out
 
-    function test_twentyFiveFollowersFanOutToThreeParallelCallbacksSizedPerBatch() public {
+    function test_twentyFiveFollowersFanOutToSevenParallelCallbacksSizedPerBatch() public {
         _vaults(25);
         _react(_transferLog(address(nvda), poolManager, leader, 1e18));
-        assertEq(sys.callbacks(), 3);
-        for (uint256 b; b < 3; b++) {
+        assertEq(sys.callbacks(), 7);
+        for (uint256 b; b < 7; b++) {
             ISystemContract.CallbackConfiguration_V_1_0 memory c = sys.callbackAt(b);
             (, uint256 cursor, uint256 count, uint256 planned) = _decode(c.payload);
-            assertEq(cursor, b * 10);
-            assertEq(count, 10);
-            assertEq(planned, 30);
-            assertEq(c.gasLimit, rc.callbackGas(b < 2 ? 10 : 5));
+            assertEq(cursor, b * 4, "no overlap: each batch starts where the last ends");
+            assertEq(count, 4);
+            assertEq(planned, 28);
+            assertEq(c.gasLimit, rc.callbackGas(b < 6 ? 4 : 1), "sized for the vaults it reaches");
         }
     }
 
@@ -170,13 +171,13 @@ contract AlonqReactiveTest is Fixture {
         l.topic0 = uint256(keccak256("BatchPending(uint256,address,uint256)"));
         l.topic1 = 1;
         l.topic2 = uint256(uint160(leader));
-        l.data = abi.encode(uint256(80));
+        l.data = abi.encode(uint256(32)); // 8 parallel batches of 4 cover followers 0-31
         _react(l);
         (LeaderTrade memory t, uint256 cursor,, uint256 planned) = _decode(sys.lastCallback().payload);
         assertEq(t.amount, 1e18);
         assertEq(t.originTx, ORIGIN_TX);
-        assertEq(cursor, 80);
-        assertEq(planned, 90);
+        assertEq(cursor, 32);
+        assertEq(planned, 36);
     }
 
     function test_callbackGasNeverBelowReactivesMinimum() public view {
@@ -201,8 +202,8 @@ contract AlonqReactiveTest is Fixture {
         emit AlonqReactive.VenueSet(stranger, true);
         rc.setVenue(stranger, true);
         rc.setVenue(stranger, false);
-        rc.setBatchSize(5);
-        assertEq(rc.batchSize(), 5);
+        rc.setBatchSize(2);
+        assertEq(rc.batchSize(), 2);
         vm.expectRevert(AlonqReactive.InvalidBatch.selector);
         rc.setBatchSize(0);
         assertEq(rc.tokens().length, 3);

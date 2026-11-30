@@ -6,7 +6,7 @@ import { getAddress, isAddress } from "viem";
 import { robinhood } from "viem/chains";
 import { twMerge } from "tailwind-merge";
 import { DemoLabel } from "@/components/traders/demo-label";
-import { BoardSkeleton } from "@/components/traders/board-states";
+import { BoardLoader } from "@/components/traders/board-states";
 import { HowWeCalculate } from "@/components/traders/how-we-calculate";
 import { CountUp } from "@/components/traders/count-up";
 import { EquityChart } from "@/components/traders/equity-chart";
@@ -40,7 +40,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default function TraderPage({ params, searchParams }: Props) {
   return (
     <div className="mx-auto max-w-[1180px]">
-      <Suspense fallback={<BoardSkeleton rows={6} />}>
+      <Suspense fallback={<BoardLoader rows={6} label="Loading trader" />}>
         <Profile params={params} searchParams={searchParams} />
       </Suspense>
     </div>

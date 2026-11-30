@@ -115,3 +115,17 @@ html.lenis body {
     transform: translateY(4px);
   }
 }
+
+/* The loader in a Suspense fallback: hidden for its first 150ms, so a fast stream never flashes it. A CSS delay,
+   since React runs no code in a fallback while it shows (components/loader/shape-loader.tsx). */
+@keyframes loader-appear {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.loader-delayed {
+  animation: loader-appear 1ms linear 150ms both;
+}

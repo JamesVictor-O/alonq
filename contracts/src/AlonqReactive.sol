@@ -6,6 +6,7 @@ import { AbstractPayer } from "reactive-lib/base/AbstractPayer.sol";
 import { IPayer } from "reactive-lib/interfaces/IPayer.sol";
 import { ISystemContract } from "reactive-lib/interfaces/ISystemContract.sol";
 import { LeaderTrade } from "./libraries/AlonqTypes.sol";
+import { AlonqGas } from "./libraries/AlonqGas.sol";
 
 /// @title AlonqReactive
 /// @notice Lives on Reactive Network. For every leader with at least one follower it holds exactly two
@@ -29,21 +30,25 @@ contract AlonqReactive is AbstractReactive {
     uint256 internal constant WAD = 1e18;
 
     string internal constant ON_TRADE =
-        "onLeaderTrade(address,(uint256,address,address,bool,uint256,bytes32,uint256,uint256),uint256,uint256,uint256)";
+        "onLeaderTrade(address,(uint256,address,address,bool,uint256,bytes32,uint256,uint256,uint256),uint256,uint256,uint256)";
     string internal constant ON_SWEEP = "onCronSweep(address,uint256)";
 
     /// @notice Most parallel callbacks one react() requests (keeps react() under Reactive's 900k gas cap);
     /// beyond that, BatchPending continues.
     uint256 public constant MAX_FANOUT = 8;
-    uint256 public constant MAX_BATCH = 16;
+    /// @notice Most followers per copy callback, and the deploy default (AlonqGas.MAX_COPY_BATCH): the largest
+    /// callback whose gas has been verified. setBatchSize can lower it, never raise it past this.
+    uint256 public constant MAX_BATCH = AlonqGas.MAX_COPY_BATCH;
     /// @notice Reactive's minimum callback gas.
     uint64 public constant MIN_CALLBACK_GAS = 100_000;
-    /// @notice Per vault: AlonqExecutor.VAULT_GAS (real v4 buys measured ~291k each on a Robinhood fork).
-    /// Per callback: authentication, valuation and events (~10k measured) with a wide margin. A full batch
-    /// of 10 requests 4.6M gas.
-    uint64 public constant VAULT_GAS = 450_000;
-    uint64 public constant CALLBACK_OVERHEAD = 100_000;
-    uint64 public constant SWEEP_CALLBACK_GAS = 7_000_000;
+    /// @notice Per vault: AlonqExecutor.VAULT_GAS, from the same AlonqGas constant so they can't drift. Per
+    /// callback: the callback proxy's withholding (130k on Robinhood Chain), the executor's authentication,
+    /// valuation and events, and the 1/64 each vault call keeps back. A full batch of 4 requests 6.35M gas.
+    uint64 public constant VAULT_GAS = uint64(AlonqGas.COPY_VAULT_GAS);
+    uint64 public constant CALLBACK_OVERHEAD = uint64(AlonqGas.COPY_CALLBACK_OVERHEAD);
+    /// @notice One sweep callback: AlonqExecutor.SWEEP_BATCH (4) vaults × SWEEP_VAULT_GAS (1.5M), plus the callback
+    /// proxy's withholding (130k on Robinhood Chain) and the executor's loop (test/MaintainGas.t.sol checks it).
+    uint64 public constant SWEEP_CALLBACK_GAS = uint64(AlonqGas.SWEEP_CALLBACK_GAS);
 
     uint256 public immutable ORIGIN_CHAIN_ID; // the leaders' chain, also where the vaults live
     address public immutable EXECUTOR;
@@ -222,7 +227,8 @@ contract AlonqReactive is AbstractReactive {
                 amount: amount,
                 originTx: bytes32(log_.txHash),
                 originBlock: log_.blockNumber,
-                fraction: fraction
+                fraction: fraction,
+                originLogIndex: log_.logIndex
             })
         );
     }

@@ -158,7 +158,7 @@ contract UniswapV4AdapterForkTest is Test {
             vaults[i] = _vault(factory, elig, leader, r, string.concat("f", vm.toString(i)));
         }
 
-        LeaderTrade memory t = LeaderTrade(1, leader, NVDA, true, 1e18, bytes32(0), block.number, 0);
+        LeaderTrade memory t = LeaderTrade(1, leader, NVDA, true, 1e18, bytes32(0), block.number, 0, 1); // origin log 1
         vm.prank(PROXY);
         uint256 g = gasleft();
         executor.onLeaderTrade(rc, t, 0, 10, 10);
@@ -169,7 +169,7 @@ contract UniswapV4AdapterForkTest is Test {
             assertGt(IERC20(NVDA).balanceOf(address(vaults[i])), 0, "vault copied the buy");
         }
 
-        t = LeaderTrade(2, leader, NVDA, false, 1e18, bytes32(0), block.number, 0);
+        t = LeaderTrade(2, leader, NVDA, false, 1e18, bytes32(0), block.number, 0, 2); // origin log 2: another trade
         vm.prank(PROXY);
         g = gasleft();
         executor.onLeaderTrade(rc, t, 0, 10, 10);

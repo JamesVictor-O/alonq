@@ -4,7 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DemoLabel } from "@/components/traders/demo-label";
 import { BoardControls } from "@/components/traders/board-controls";
-import { BoardEmpty, BoardSkeleton } from "@/components/traders/board-states";
+import { BoardEmpty, BoardLoader } from "@/components/traders/board-states";
 import { HowWeCalculate } from "@/components/traders/how-we-calculate";
 import { Leaderboard } from "@/components/traders/leaderboard";
 import { parseBoardParams, type SearchParams } from "@/components/traders/params";
@@ -23,7 +23,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default function StockPage({ params, searchParams }: Props) {
   return (
     <div className="mx-auto max-w-[1180px]">
-      <Suspense fallback={<BoardSkeleton />}>
+      <Suspense fallback={<BoardLoader label="Loading the board" />}>
         <StockBoard params={params} searchParams={searchParams} />
       </Suspense>
     </div>

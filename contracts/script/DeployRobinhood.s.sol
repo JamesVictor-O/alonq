@@ -3,6 +3,7 @@ pragma solidity ^0.8.29;
 
 import { console } from "forge-std/Script.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import { AlonqGas } from "../src/libraries/AlonqGas.sol";
 import { DeployBase } from "./DeployBase.s.sol";
 import { TokenRegistry } from "../src/TokenRegistry.sol";
 import { UniswapV4Adapter } from "../src/UniswapV4Adapter.sol";
@@ -86,7 +87,7 @@ contract DeployRobinhood is DeployBase {
         c.monitor = monitor;
         c.feeRecipient = vm.envOr("FEE_RECIPIENT", address(0));
         c.feePerCopyUsd = 0; // set later with AlonqConfig.setFee (at most $0.50)
-        c.batchSize = 10;
+        c.batchSize = AlonqGas.MAX_COPY_BATCH; // the verified callback size (src/libraries/AlonqGas.sol)
         c.termsVersion = 1;
         c.blockedCountries = _blocked();
         c.cronTopic = vm.envOr("CRON_TOPIC", uint256(0));

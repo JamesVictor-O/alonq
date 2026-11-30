@@ -2,6 +2,7 @@
 pragma solidity ^0.8.29;
 
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import { AlonqGas } from "../src/libraries/AlonqGas.sol";
 import { DeployBase } from "./DeployBase.s.sol";
 import { TokenRegistry } from "../src/TokenRegistry.sol";
 import { MockERC20 } from "../src/dev/MockERC20.sol";
@@ -72,7 +73,7 @@ contract DeployDev is DeployBase {
         c.maxHeldAge = 72 hours;
         c.feePerCopyUsd = 0; // testnet: free
         c.monitor = vm.envOr("MONITOR", address(0)); // optional on testnets
-        c.batchSize = 10;
+        c.batchSize = AlonqGas.MAX_COPY_BATCH; // the verified callback size (src/libraries/AlonqGas.sol)
         c.termsVersion = 1;
         c.blockedCountries = _blocked();
         c.cronTopic = vm.envOr("CRON_TOPIC", uint256(0));

@@ -26,6 +26,8 @@ import { ago, inactive, useLeaderLastTrade, useWalletBatches } from "@/component
 import { VaultChecklist } from "@/components/copy/vault-checklist";
 import { CopyNotifications } from "./copy-notifications";
 import { FundPrompt } from "@/components/fund/fund-sheet";
+import { ShapeLoader } from "@/components/loader/shape-loader";
+import { useShowLoader } from "@/components/loader/loading-area";
 import { closeStep, depositSteps, planDeposit, setModeStep } from "@/components/copy/vault-actions";
 
 const created = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
@@ -53,12 +55,21 @@ export function VaultPage({ address }: { address: Address }) {
   const leaderName = v?.leaderName || registry.data?.[0] || (leaderAddress !== zeroAddress ? shortAddr(leaderAddress) : "No trader");
   const lastTrade = useLeaderLastTrade(leaderAddress !== zeroAddress ? leaderAddress : undefined);
 
+  // The page waits behind the loader: shown after 150ms, kept at least 400ms, so it never flickers.
+  const waiting = vault.isLoading || v === undefined;
+  const showLoader = useShowLoader(waiting);
+
   const refresh = async () => {
     await vault.refetch();
     await queryClient.invalidateQueries();
   };
 
-  if (vault.isLoading || v === undefined) return <div className="mx-auto h-60 max-w-[1180px] animate-pulse rounded-[24px] bg-card" />;
+  if (waiting || showLoader)
+    return (
+      <div aria-busy="true" className="mx-auto grid min-h-60 max-w-[1180px] place-items-center">
+        {showLoader && <ShapeLoader label="Loading vault" />}
+      </div>
+    );
   if (v === null || !v.owner)
     return (
       <div className="mx-auto max-w-[1180px] rounded-[24px] bg-card px-6 py-14 text-center">

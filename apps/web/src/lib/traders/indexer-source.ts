@@ -8,13 +8,16 @@ export const INDEXER_URL = (process.env.INDEXER_URL ?? "http://localhost:42069")
 const TTL_MS = 30_000;
 const cache = new Map<string, { at: number; body: Promise<unknown> }>();
 
+/** How long the indexer gets to answer before the page shows its error card instead of loading forever. */
+const TIMEOUT_MS = 12_000;
+
 /** The indexer didn't answer: one clear line in the logs and the error page, not a fetch stack trace. */
 export class IndexerUnavailableError extends Error {
   constructor(cause: unknown) {
     const slow = cause instanceof Error && (cause.name === "TimeoutError" || cause.name === "AbortError");
     super(
       slow
-        ? `The trader indexer at ${INDEXER_URL} took longer than 20s to answer. It may still be building its first snapshot; try again shortly.`
+        ? `The trader indexer at ${INDEXER_URL} took longer than ${TIMEOUT_MS / 1000}s to answer. It may still be building its first snapshot; try again shortly.`
         : `The trader indexer isn't reachable at ${INDEXER_URL}. Start it with \`pnpm indexer\` (or set INDEXER_URL).`,
       { cause },
     );
@@ -27,7 +30,7 @@ async function get<T>(path: string, { allow404 = false } = {}): Promise<T | null
   // performance.now(): a monotonic timer for cache age, and allowed while Next.js prerenders (Date.now() isn't).
   if (hit && performance.now() - hit.at < TTL_MS) return hit.body as Promise<T | null>;
   const body = (async () => {
-    const res = await fetch(`${INDEXER_URL}${path}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(20_000) }).catch(
+    const res = await fetch(`${INDEXER_URL}${path}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(TIMEOUT_MS) }).catch(
       (e: unknown) => {
         throw new IndexerUnavailableError(e);
       },

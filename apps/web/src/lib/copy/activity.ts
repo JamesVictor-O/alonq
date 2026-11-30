@@ -76,6 +76,11 @@ export type ActivityRow = {
   /** The vault's transaction; null for transfers (they never reached a vault). */
   tx: Hex | null;
   time: number;
+  /** `unsold` rows are one episode: how many tries (one row, not one per sweep), the last try, and how it ended. */
+  attempts?: number | null;
+  lastAttemptAt?: number | null;
+  resolution?: "sold" | "withdrawn" | "reason_changed" | null;
+  resolvedAt?: number | null;
 };
 
 const money = (units: string | bigint) => {
@@ -212,7 +217,16 @@ export function describe(r: ActivityRow, leaderName = "The leader", minLeaderTra
       return { side: null, stock: null, leaderSize: null, result: `Closed: sold everything and sent ${money(r.usdg ?? "0")} to your wallet`, tone: "closed" };
     case "unsold": {
       const why = skipReasonText(r, { leaderName, minLeaderTradeUsd });
-      return { side: "Sell", stock, leaderSize: null, result: `Couldn't sell: ${why ?? "the sale couldn't run"}`, tone: "skipped" };
+      const tries = r.attempts && r.attempts > 1 ? ` · tried ${r.attempts} times` : "";
+      const ended =
+        r.resolution === "sold"
+          ? " · sold later"
+          : r.resolution === "withdrawn"
+            ? " · you withdrew it"
+            : r.resolution === "reason_changed"
+              ? " · then held up for another reason"
+              : "";
+      return { side: "Sell", stock, leaderSize: null, result: `Couldn't sell: ${why ?? "the sale couldn't run"}${tries}${ended}`, tone: "skipped" };
     }
     case "kept": {
       const amount = r.tokens && r.tokenDecimals !== null ? `${qty(r.tokens, r.tokenDecimals)} ` : "";

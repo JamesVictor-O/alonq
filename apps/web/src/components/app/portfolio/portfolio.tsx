@@ -10,6 +10,8 @@ import { fmtUsd, shortAddr } from "@/lib/format";
 import { totals, useVaults, type VaultView } from "../use-vaults";
 import { StatCard } from "../stat-card";
 import { LeaderTile, StatusLabel } from "../vault-status";
+import { ShapeLoader } from "@/components/loader/shape-loader";
+import { useShowLoader } from "@/components/loader/loading-area";
 
 /** Bar and legend colors in allocation order; past these, the rest share "Other". Cash is always its own. */
 const SWATCHES = ["bg-forest", "bg-volt", "bg-lilac", "bg-butter", "bg-forest-soft"];
@@ -52,6 +54,9 @@ const signedUsd = (x: bigint) => `${x < 0n ? "−" : x > 0n ? "+" : ""}${fmtUsd(
 export function Portfolio() {
   const { address } = useAccount();
   const { data, isLoading } = useVaults(address);
+  // The vault list waits behind the loader: shown after 150ms, kept at least 400ms, so it never flickers.
+  const showLoader = useShowLoader(isLoading);
+  const waiting = isLoading || showLoader;
 
   return (
     <div className="mx-auto max-w-[1180px]">
@@ -63,9 +68,13 @@ export function Portfolio() {
       {/* The stat row stays put while the vaults load: placeholders first, then the numbers count up in place. */}
       {(isLoading || (data && data.length > 0)) && <Stats vaults={data} />}
 
-      {isLoading && <div className="h-40 animate-pulse rounded-[24px] bg-card" />}
+      {waiting && (
+        <div aria-busy="true" className="grid h-40 place-items-center">
+          {showLoader && <ShapeLoader label="Loading your vaults" />}
+        </div>
+      )}
 
-      {data && data.length === 0 && (
+      {!waiting && data && data.length === 0 && (
         <section data-anim="card" className="flex flex-col items-center rounded-[24px] bg-card px-6 py-16 text-center">
           <Mark className="mb-6 h-16 w-auto" />
           <h2 className="m-0 mb-2 text-[22px] font-semibold">Nothing here yet</h2>
@@ -78,7 +87,7 @@ export function Portfolio() {
         </section>
       )}
 
-      {data && data.length > 0 && <Body vaults={data} />}
+      {!waiting && data && data.length > 0 && <Body vaults={data} />}
     </div>
   );
 }

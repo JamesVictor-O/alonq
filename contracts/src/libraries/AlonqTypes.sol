@@ -104,4 +104,7 @@ struct LeaderTrade {
     /// record of the position just before it, so every batch and every later callback sees the same number.
     /// 0 when the position wasn't known (the executor then falls back to the leader's balance). Buys: 0.
     uint256 fraction;
+    /// @dev The origin Transfer log's index in its transaction. With `originTx` it identifies the trade on the origin
+    /// chain, the same on every delivery: the executor copies each (trade, vault) at most once by it.
+    uint256 originLogIndex;
 }

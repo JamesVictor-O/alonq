@@ -4,7 +4,7 @@ import Link from "next/link";
 import { DemoLabel } from "@/components/traders/demo-label";
 import { SearchBox } from "@/components/traders/search-box";
 import { BoardControls } from "@/components/traders/board-controls";
-import { BoardEmpty, BoardSkeleton } from "@/components/traders/board-states";
+import { BoardEmpty, BoardLoader } from "@/components/traders/board-states";
 import { HowWeCalculate } from "@/components/traders/how-we-calculate";
 import { Leaderboard } from "@/components/traders/leaderboard";
 import { StartHere } from "@/components/traders/start-here";
@@ -40,7 +40,7 @@ export default function TradersPage({ searchParams }: { searchParams: Promise<Se
       <Suspense fallback={null}>
         <Search searchParams={searchParams} />
       </Suspense>
-      <Suspense fallback={<BoardSkeleton />}>
+      <Suspense fallback={<BoardLoader />}>
         <Board searchParams={searchParams} />
       </Suspense>
     </div>

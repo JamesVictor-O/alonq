@@ -58,6 +58,9 @@ async function fetchAssets(): Promise<{ assets: unknown[]; asOf: number }> {
   const fetchedAt = Math.floor(Date.now() / 1000); // before the request: never later than the data
   const res = await fetch(ASSETS_API, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(30_000) });
   if (!res.ok) throw new Error(`${ASSETS_API}: HTTP ${res.status}`);
+  // Logged every cycle: the evidence for how the CDN dates this endpoint (see apps/indexer/README.md).
+  const h = (k: string) => res.headers.get(k) ?? "-";
+  log(`api headers: x-cache=${h("x-cache")} age=${h("age")} date=${h("date")} cache-control=${h("cache-control")}`);
   const fresh = dataTime(fetchedAt, res.headers, MAX_DATA_AGE);
   if (!fresh.ok) throw new Error(`${ASSETS_API}: ${fresh.reason}`);
   const body = (await res.json()) as { assets?: unknown };

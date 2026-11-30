@@ -9,10 +9,15 @@ import { totals, useVaults } from "../use-vaults";
 import { VaultCard } from "./vault-card";
 import { FirstFunds } from "@/components/fund/first-funds";
 import { StatCard } from "../stat-card";
+import { ShapeLoader } from "@/components/loader/shape-loader";
+import { useShowLoader } from "@/components/loader/loading-area";
 
 export function Overview() {
   const { address } = useAccount();
   const { data, isLoading } = useVaults(address);
+  // The vault list waits behind the loader: shown after 150ms, kept at least 400ms, so it never flickers.
+  const showLoader = useShowLoader(isLoading);
+  const waiting = isLoading || showLoader;
   const t = totals(data);
   const leaders = new Set(data?.map((v) => v.leader.toLowerCase())).size;
 
@@ -43,11 +48,15 @@ export function Overview() {
         </section>
       )}
 
-      {isLoading && <div className="h-40 animate-pulse rounded-[24px] bg-card" />}
+      {waiting && (
+        <div aria-busy="true" className="grid h-40 place-items-center">
+          {showLoader && <ShapeLoader label="Loading your vaults" />}
+        </div>
+      )}
 
-      {data && data.length === 0 && <FirstFunds />}
+      {!waiting && data && data.length === 0 && <FirstFunds />}
 
-      {data && data.length === 0 && (
+      {!waiting && data && data.length === 0 && (
         <section data-anim="card" className="flex flex-col items-center rounded-[24px] bg-card px-6 py-16 text-center">
           <Mark className="mb-6 h-16 w-auto" />
           <h2 className="m-0 mb-2 text-[22px] font-semibold">You&apos;re not following anyone yet</h2>
@@ -81,7 +90,7 @@ export function Overview() {
         </section>
       )}
 
-      {data && data.length > 0 && (
+      {!waiting && data && data.length > 0 && (
         <>
           <h2 className="m-0 mb-4 text-[22px] font-semibold">Vaults</h2>
           <div className="flex flex-col gap-5">

@@ -199,12 +199,12 @@ describe("data time from response headers (M1)", () => {
   const http = (sec: number) => new Date(sec * 1000).toUTCString();
 
   it("an origin response is dated when the request was sent", () => {
-    expect(dataTime(NOW, h({}), 600)).toEqual({ ok: true, asOf: NOW, ageSec: 0 });
+    expect(dataTime(NOW, h({ date: http(NOW) }), 600)).toEqual({ ok: true, asOf: NOW, ageSec: 0 });
     expect(dataTime(NOW, h({ "x-cache": "Miss from cloudfront", date: http(NOW) }), 600)).toEqual({ ok: true, asOf: NOW, ageSec: 0 });
   });
 
   it("a cached response is dated back by its Age", () => {
-    expect(dataTime(NOW, h({ "x-cache": "Hit from cloudfront", age: "120" }), 600)).toEqual({ ok: true, asOf: NOW - 120, ageSec: 120 });
+    expect(dataTime(NOW, h({ "x-cache": "Hit from cloudfront", age: "120", date: http(NOW - 120) }), 600)).toEqual({ ok: true, asOf: NOW - 120, ageSec: 120 });
   });
 
   it("the origin's Date caps it: a cache that under-reports Age doesn't make old data fresh", () => {
@@ -216,7 +216,7 @@ describe("data time from response headers (M1)", () => {
   });
 
   it("stale data fails, by Age or by Date", () => {
-    expect(dataTime(NOW, h({ age: "601" }), 600)).toMatchObject({ ok: false, reason: expect.stringMatching(/601s old/) });
+    expect(dataTime(NOW, h({ age: "601", date: http(NOW) }), 600)).toMatchObject({ ok: false, reason: expect.stringMatching(/601s old/) });
     expect(dataTime(NOW, h({ date: http(NOW - 900) }), 600)).toMatchObject({ ok: false });
   });
 
@@ -224,6 +224,26 @@ describe("data time from response headers (M1)", () => {
     expect(dataTime(NOW, h({ "x-cache": "Hit from cloudfront" }), 600)).toMatchObject({ ok: false, reason: expect.stringMatching(/no Age/) });
     expect(dataTime(NOW, h({ "cf-cache-status": "STALE" }), 600)).toMatchObject({ ok: false });
     expect(dataTime(NOW, h({ warning: '110 - "Response is Stale"' }), 600)).toMatchObject({ ok: false });
+  });
+
+  it("CloudFront's other cache states: a revalidated hit needs an Age too; a stale Warning with an Age is dated by it", () => {
+    expect(dataTime(NOW, h({ "x-cache": "RefreshHit from cloudfront" }), 600)).toMatchObject({ ok: false });
+    expect(dataTime(NOW, h({ "x-cache": "RefreshHit from cloudfront", age: "30", date: http(NOW - 30) }), 600)).toEqual({ ok: true, asOf: NOW - 30, ageSec: 30 });
+    expect(dataTime(NOW, h({ warning: "110 - stale", age: "900" }), 600)).toMatchObject({ ok: false });
+    expect(dataTime(NOW, h({ age: " 12 ", date: http(NOW) }), 600)).toEqual({ ok: true, asOf: NOW - 12, ageSec: 12 });
+    expect(dataTime(NOW, h({ age: "12, 30" }), 600)).toMatchObject({ ok: false });
+  });
+
+  it("a missing Date fails, whatever else the response says", () => {
+    const cases: Record<string, string>[] = [{}, { "x-cache": "Miss from cloudfront" }, { age: "0" }, { "x-cache": "Hit from cloudfront", age: "5" }];
+    for (const headers of cases) {
+      expect(dataTime(NOW, h(headers), 600)).toMatchObject({ ok: false, reason: expect.stringMatching(/no Date header/) });
+    }
+  });
+
+  it("an Age is still subtracted when the Date is fresher than it implies", () => {
+    expect(dataTime(NOW, h({ age: "300", date: http(NOW) }), 600)).toEqual({ ok: true, asOf: NOW - 300, ageSec: 300 });
+    expect(dataTime(NOW, h({ age: "700", date: http(NOW) }), 600)).toMatchObject({ ok: false });
   });
 
   it("malformed Age or Date fails", () => {

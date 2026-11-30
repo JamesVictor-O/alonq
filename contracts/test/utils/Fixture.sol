@@ -16,6 +16,7 @@ import { TokenRegistry } from "../../src/TokenRegistry.sol";
 import { LeaderRegistry } from "../../src/LeaderRegistry.sol";
 import { EligibilityRegistry } from "../../src/EligibilityRegistry.sol";
 import { Rules, LeaderTrade } from "../../src/libraries/AlonqTypes.sol";
+import { AlonqGas } from "../../src/libraries/AlonqGas.sol";
 import { ISwapAdapter } from "../../src/interfaces/ISwapAdapter.sol";
 import { IAggregatorV3 } from "../../src/interfaces/IAggregatorV3.sol";
 import { MockERC20 } from "../../src/dev/MockERC20.sol";
@@ -64,6 +65,7 @@ abstract contract Fixture is Test {
     address internal leader = makeAddr("leader");
     address internal stranger = makeAddr("stranger");
     uint256 internal delivered; // callbacks already relayed
+    uint256 internal originLogs; // origin logs made so far: each gets its own log index
     bytes32 internal constant ORIGIN_TX = keccak256("leader tx");
 
     function setUp() public virtual {
@@ -108,7 +110,9 @@ abstract contract Fixture is Test {
         (tokens[0], tokens[1]) = (address(nvda), address(tsla));
         address[] memory venues = new address[](3);
         (venues[0], venues[1], venues[2]) = (poolManager, universalRouter, rialto);
-        rc = new AlonqReactive(ORIGIN, address(executor), tokens, venues, 10, CRON_SOURCE, CRON);
+        rc = new AlonqReactive(
+            ORIGIN, address(executor), tokens, venues, AlonqGas.MAX_COPY_BATCH, CRON_SOURCE, CRON
+        );
         assertEq(address(rc), predicted, "reactive address prediction");
         executor.setFactory(address(factory));
         vm.deal(address(executor), 1 ether);
@@ -177,7 +181,6 @@ abstract contract Fixture is Test {
     /// @dev An ERC-20 Transfer on the origin chain, as Reactive delivers it to react().
     function _transferLog(address token, address from, address to, uint256 amount)
         internal
-        view
         returns (IReactive.LogRecord memory l)
     {
         l.chainId = ORIGIN;
@@ -188,6 +191,7 @@ abstract contract Fixture is Test {
         l.data = abi.encode(amount);
         l.txHash = uint256(ORIGIN_TX);
         l.blockNumber = block.number;
+        l.logIndex = ++originLogs; // every log is its own trade, as on a real chain
     }
 
     function _react(IReactive.LogRecord memory l) internal {
@@ -230,7 +234,8 @@ abstract contract Fixture is Test {
             amount: amount,
             originTx: ORIGIN_TX,
             originBlock: block.number,
-            fraction: 0
+            fraction: 0,
+            originLogIndex: id
         });
     }
 

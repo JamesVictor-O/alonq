@@ -63,6 +63,10 @@ export async function vaultActivityFor(addresses: Hex[]): Promise<{ vaults: Vaul
       originTx: e.originTx,
       tx: e.tx,
       time: e.time,
+      attempts: e.attempts,
+      lastAttemptAt: e.lastAttemptAt,
+      resolution: e.resolution as ActivityRow["resolution"],
+      resolvedAt: e.resolvedAt,
     };
   });
 

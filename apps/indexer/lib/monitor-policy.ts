@@ -157,7 +157,8 @@ type Headers = { get(name: string): string | null };
  * headers. The body carries no timestamp and is served through a CDN, so:
  * - `Age` (seconds in a cache) is subtracted. A malformed one fails.
  * - With no `Age`, a response the CDN marks as a cache hit (or a stale `Warning`) can't be dated: it fails.
- * - `Date` (when the origin produced the response; caches pass it through) caps the result. A malformed one fails.
+ * - `Date` (when the origin produced the response; caches pass it through) is required and caps the result. A
+ *   missing or malformed one fails: every response observed carries one, so its absence means something changed.
  * - Data older than `maxDataAgeSec` fails.
  * A failed check means no heartbeat: buys stop once the last good one is older than the registry's maxMonitorAge.
  */
@@ -176,11 +177,10 @@ export function dataTime(fetchedAt: number, headers: Headers, maxDataAgeSec: num
     }
   }
   const date = headers.get("date");
-  if (date !== null) {
-    const ms = Date.parse(date);
-    if (Number.isNaN(ms)) return { ok: false, reason: `malformed Date header "${date}"` };
-    asOf = Math.min(asOf, Math.floor(ms / 1000));
-  }
+  if (date === null) return { ok: false, reason: "no Date header: the data can't be dated" };
+  const ms = Date.parse(date);
+  if (Number.isNaN(ms)) return { ok: false, reason: `malformed Date header "${date}"` };
+  asOf = Math.min(asOf, Math.floor(ms / 1000));
   const ageSec = fetchedAt - asOf;
   if (ageSec > maxDataAgeSec) return { ok: false, reason: `data is ${ageSec}s old, over the ${maxDataAgeSec}s limit` };
   return { ok: true, asOf, ageSec: Math.max(0, ageSec) };

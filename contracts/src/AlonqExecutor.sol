@@ -9,6 +9,7 @@ import { TokenRegistry } from "./TokenRegistry.sol";
 import { LeaderRegistry } from "./LeaderRegistry.sol";
 import { LeaderTrade, SkipReason } from "./libraries/AlonqTypes.sol";
 import { PriceGuard } from "./libraries/PriceGuard.sol";
+import { AlonqGas } from "./libraries/AlonqGas.sol";
 
 /// @title AlonqExecutor
 /// @notice The only contract that receives ALONQ callbacks on the destination chain, and the only caller a
@@ -20,12 +21,18 @@ import { PriceGuard } from "./libraries/PriceGuard.sol";
 /// @dev Holds no user funds and has no path to move them: it only calls vault.copy / vault.checkStop, whose
 /// swaps return output to the vault. It holds ETH to pay for callbacks (the proxy pulls it via `pay`).
 contract AlonqExecutor is AbstractCallback {
-    /// @notice Gas cap per vault in a batch, so one expensive or broken vault can't starve the rest.
-    /// Measured: ~291k per vault for real Uniswap v4 buys on a Robinhood fork (test/fork, 10 vaults in
-    /// 2.91M), 229k for a cold first buy with the mock adapter (test/Gas.t.sol). Set ~1.55x the real figure.
-    uint256 public constant VAULT_GAS = 450_000;
-    /// @notice Vaults per stop-loss sweep callback.
-    uint256 public constant SWEEP_BATCH = 16;
+    /// @notice Gas cap per vault in a copy batch, so one expensive or broken vault can't starve the rest
+    /// (AlonqGas.COPY_VAULT_GAS, shared with AlonqReactive's request). A copied buy values every position, so it
+    /// grows with the vault's positions: ~301k with one and a real Uniswap v4 swap, measured on a Robinhood fork.
+    uint256 public constant VAULT_GAS = AlonqGas.COPY_VAULT_GAS;
+    /// @notice Gas cap per vault in a sweep (maintain: the stop-loss check, then sales). Valuing a vault costs
+    /// ~20k per position cold and a real Uniswap v4 sale ~225k (Robinhood fork), so 1.5M covers valuing every
+    /// listed token (32) and still leaves room for several sales; the vault's own sale loop stops with
+    /// AlonqVault.SALE_GAS (350k) in hand, so a capped call never runs out mid-sale. Fees are charged on gas used.
+    uint256 public constant SWEEP_VAULT_GAS = AlonqGas.SWEEP_VAULT_GAS;
+    /// @notice Vaults per sweep callback: 4 × SWEEP_VAULT_GAS fits AlonqReactive.SWEEP_CALLBACK_GAS (7M) after the
+    /// callback proxy's withholding (130k on Robinhood Chain) and the 1/64 each call keeps back.
+    uint256 public constant SWEEP_BATCH = AlonqGas.SWEEP_BATCH;
     uint256 internal constant WAD = 1e18;
 
     TokenRegistry public immutable REGISTRY;
@@ -38,6 +45,12 @@ contract AlonqExecutor is AbstractCallback {
     mapping(address leader => address[]) internal followers;
     mapping(address vault => uint256) internal slot; // index + 1 in followers[leaderOf[vault]]
     mapping(address vault => address) public leaderOf;
+    /// @notice Each leader trade is copied at most once per vault. Keyed by the origin log (`tradeKey`), which is
+    /// the same on every delivery and in every batch, and by the vault's address, so a follower that moved in the
+    /// list (swap-and-pop on unfollow) is still recognised. Set before the vault is called; cleared again if the
+    /// call reverts, so a failed copy is never recorded as done and a later delivery may retry it. A vault that
+    /// declined (its own Skipped) counts as done.
+    mapping(bytes32 tradeKey => mapping(address vault => bool)) public copied;
 
     event VaultRegistered(address indexed vault);
     /// @notice AlonqReactive tracks this to subscribe to a leader on the first follower and drop them after the last.
@@ -58,6 +71,8 @@ contract AlonqExecutor is AbstractCallback {
         uint256 cursor,
         uint256 processed
     );
+    /// @notice This vault already handled this trade (a duplicate delivery): nothing was done.
+    event CopyAlreadyProcessed(address indexed vault, uint256 indexed tradeId, bytes32 indexed tradeKey);
     /// @notice A vault's copy call itself failed (out of gas, unexpected revert): SkipReason.ExecutionFailed.
     event CopyFailed(
         address indexed vault,
@@ -165,9 +180,10 @@ contract AlonqExecutor is AbstractCallback {
         uint256 n = list.length;
         uint256 end = cursor + count < n ? cursor + count : n;
         uint256 valueOrFraction = _value(t);
+        bytes32 key = tradeKey(t);
 
         for (uint256 i = cursor; i < end; i++) {
-            _copyOne(AlonqVault(list[i]), t, valueOrFraction);
+            _copyOne(AlonqVault(list[i]), t, valueOrFraction, key);
         }
         _processed(t, valueOrFraction, cursor, end > cursor ? end - cursor : 0);
         if (end < n && end >= planned) emit BatchPending(t.tradeId, t.leader, end);
@@ -179,7 +195,7 @@ contract AlonqExecutor is AbstractCallback {
         uint256 end = cursor + SWEEP_BATCH < n ? cursor + SWEEP_BATCH : n;
         uint256 triggered;
         for (uint256 i = cursor; i < end; i++) {
-            try AlonqVault(allVaults[i]).maintain{ gas: VAULT_GAS }() returns (bool stopped) {
+            try AlonqVault(allVaults[i]).maintain{ gas: SWEEP_VAULT_GAS }() returns (bool stopped) {
                 if (stopped) triggered++;
             } catch { }
         }
@@ -245,10 +261,23 @@ contract AlonqExecutor is AbstractCallback {
         return allVaults.length;
     }
 
-    /// @dev One vault, gas-capped; a failure is reported and the batch carries on.
-    function _copyOne(AlonqVault vault, LeaderTrade calldata t, uint256 valueOrFraction) internal {
+    /// @notice The origin trade's identity: its transaction and log index on the origin chain.
+    function tradeKey(LeaderTrade calldata t) public pure returns (bytes32) {
+        return keccak256(abi.encode(t.originTx, t.originLogIndex));
+    }
+
+    /// @dev One vault, gas-capped, at most once per trade; a failure is reported, unrecorded, and the batch carries on.
+    function _copyOne(AlonqVault vault, LeaderTrade calldata t, uint256 valueOrFraction, bytes32 key)
+        internal
+    {
+        if (copied[key][address(vault)]) {
+            emit CopyAlreadyProcessed(address(vault), t.tradeId, key);
+            return;
+        }
+        copied[key][address(vault)] = true; // before the call: a repeated or re-entrant delivery finds it taken
         try vault.copy{ gas: VAULT_GAS }(t, valueOrFraction) { }
         catch (bytes memory err) {
+            copied[key][address(vault)] = false; // not done: a later delivery may try again
             emit CopyFailed(
                 address(vault),
                 t.tradeId,

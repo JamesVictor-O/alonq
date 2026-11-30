@@ -278,11 +278,11 @@ contract StockSafetyEdgesTest is Fixture {
         _assertSaleSkip(s[0], address(nvda), SkipReason.PriceGuard);
 
         adapter.setPoolPrice(address(nvda), NVDA_PRICE);
-        _sweep(); // NVDA sells and ends this sweep
-        assertEq(v.owed(address(nvda)), 0);
-        assertGt(v.owed(address(tsla)), 0);
+        _sweep(); // the next sweep starts after the token whose swap ran: TSLA sells and ends it
+        assertEq(v.owed(address(tsla)), 0);
+        assertGt(v.owed(address(nvda)), 0, "one swap per sweep");
         _sweep();
-        assertEq(v.owed(address(tsla)), 0, "then TSLA: never sold twice, never skipped");
+        assertEq(v.owed(address(nvda)), 0, "then NVDA: never sold twice, never skipped");
     }
 
     function test_aSweepNeverSellsMoreThanIsOwed() public {

@@ -25,7 +25,8 @@ found gaps:
 - liquidity changes look like trades;
 - routers outside the allowlist are missed;
 - a refunding router over-sizes the copy;
-- the executor doesn't stop an origin log being copied twice.
+- a re-delivered origin log is counted twice in the reactive contract's record of the leader's position (the
+  executor itself copies each origin log at most once per vault: `AlonqExecutor.copied`).
 
 The planned fix and the measurements are in [Trade identification](../README.md#trade-identification) in the
 main README.
@@ -43,3 +44,10 @@ freshness. `AlonqVault._price` applies them in a fixed order; restrictions and a
 Deploys set the key with `MONITOR` (required and non-zero in `DeployRobinhood`). The owner can rotate the key
 (and so clear monitor restrictions, logged as `MonitorChanged` then `RestrictionCleared`) but can't remove it or
 renounce ownership. `test/StockSafety.t.sol` and `test/StockSafetyEdges.t.sol` cover it.
+
+**Gas budgets** live in `src/libraries/AlonqGas.sol`, compiled into both `AlonqReactive` and `AlonqExecutor`:
+1.5M per vault and 4 vaults per copy callback (6.35M with 350k overhead); 1.5M per vault and 4 vaults per 7M sweep
+callback. `test/CopyGas.t.sol` and `test/MaintainGas.t.sol` check the arithmetic and measure the worst cases from cold
+state; `test/fork/CopyGas.fork.t.sol` measures real copied buys. The maximum callback gas Reactive delivers isn't
+documented: confirm 6.35M and 7M callbacks on testnet before mainnet.
+

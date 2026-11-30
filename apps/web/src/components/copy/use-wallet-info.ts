@@ -27,7 +27,7 @@ export function useCopyLatency(): number | null {
     staleTime: 5 * 60_000,
     retry: false,
     queryFn: async () => {
-      const res = await fetch("/api/vaults/latency");
+      const res = await fetch("/api/vaults/latency", { signal: AbortSignal.timeout(13_000) });
       if (!res.ok) return null;
       const body = (await res.json()) as { medianSeconds: number | null };
       return body.medianSeconds;
@@ -44,7 +44,7 @@ export function useLeaderLastTrade(leader: string | undefined) {
     staleTime: 60_000,
     retry: false,
     queryFn: async () => {
-      const res = await fetch(`/api/leaders/${leader}/last`);
+      const res = await fetch(`/api/leaders/${leader}/last`, { signal: AbortSignal.timeout(13_000) });
       const body = (await res.json()) as { lastTradeAt: number | null; unavailable?: boolean };
       return body;
     },

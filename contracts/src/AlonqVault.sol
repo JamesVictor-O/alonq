@@ -39,6 +39,11 @@ contract AlonqVault is ReentrancyGuard {
 
     uint256 internal constant BPS = 10_000;
     uint256 internal constant WAD = 1e18;
+    /// @notice Gas a sale attempt may need: price checks plus a real Uniswap v4 sale (~291k per vault measured on a
+    /// Robinhood fork), with a margin. Sale loops stop before an attempt when less is left, so a capped call (the
+    /// sweep gives each vault AlonqExecutor.SWEEP_VAULT_GAS, 1.5M; a copy 450k) ends cleanly and keeps what it did, such as a triggered stop-loss, instead
+    /// of running out of gas and reverting it.
+    uint256 internal constant SALE_GAS = 350_000;
 
     // ------------------------------------------------------------- protocol (implementation immutables)
     address public immutable FACTORY;
@@ -61,6 +66,9 @@ contract AlonqVault is ReentrancyGuard {
     /// stale price, under the minimum). The next sell of that token, or the cron sweep (`maintain`), sells
     /// it. The rest of the position (balance − owed) is what follows the leader's next sell.
     mapping(address token => uint256) public owed;
+    /// @dev Where the next sale loop starts among held tokens, so a loop that stops for gas resumes there and
+    /// every token is reached across calls.
+    uint256 internal saleCursor;
 
     /// @notice The price a copy is checked against, and which guard applies.
     struct Px {
@@ -276,18 +284,28 @@ contract AlonqVault is ReentrancyGuard {
         if (_checkStopLoss()) return true;
         if (mode == Mode.Paused || !_rules.followSells) return false;
         uint256 n = held.length();
-        for (uint256 i; i < n; i++) {
+        uint256 start = n == 0 ? 0 : saleCursor % n;
+        for (uint256 k; k < n; k++) {
+            uint256 i = (start + k) % n;
             address token = held.at(i);
             if (owed[token] == 0) continue;
+            if (gasleft() < SALE_GAS) {
+                saleCursor = i; // out of budget: the next sweep starts here
+                return false;
+            }
             Sale memory s = _sellOwed(token);
             if (s.why == SkipReason.None) {
                 emit SellCaughtUp(token, s.amount, s.out, s.px.price);
                 if (s.emptied) held.remove(token);
-                break;
+                saleCursor = i + 1;
+                return false;
             }
             // Still owed, by design under the minimum (already logged as SellOwed); anything else is shown.
             if (s.why != SkipReason.TooSmall) _skipSale(token, s.why, s.px, s.deviation);
-            if (s.why == SkipReason.PriceGuard || s.why == SkipReason.ExecutionFailed) break; // a swap ran
+            if (s.why == SkipReason.PriceGuard || s.why == SkipReason.ExecutionFailed) {
+                saleCursor = i + 1; // a swap ran: one per call, and the next sweep tries the next token first
+                return false;
+            }
         }
         return false;
     }
@@ -518,8 +536,17 @@ contract AlonqVault is ReentrancyGuard {
             stopped = true;
             emit StopLossTriggered(value, floor);
         }
+        // The trigger above is already recorded; each sale needs its own gas, and what doesn't fit is retried
+        // (from where this stopped) on the next check or sweep.
         address[] memory tokens = held.values();
-        for (uint256 i; i < tokens.length; i++) {
+        uint256 n = tokens.length;
+        uint256 start = n == 0 ? 0 : saleCursor % n;
+        for (uint256 k; k < n; k++) {
+            uint256 i = (start + k) % n;
+            if (gasleft() < SALE_GAS) {
+                saleCursor = i;
+                return true;
+            }
             if (_sellAll(tokens[i])) held.remove(tokens[i]);
         }
         return true;

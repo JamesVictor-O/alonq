@@ -35,8 +35,8 @@ contract IntegrationTest is Fixture {
     function test_twentyFiveFollowersInOneRoundTrip() public {
         AlonqVault[] memory v = _vaults(25);
         _leaderBuys(address(nvda), 1e18);
-        assertEq(sys.callbacks(), 3);
-        assertEq(_relayAll(), 3);
+        assertEq(sys.callbacks(), 7, "seven parallel callbacks of four");
+        assertEq(_relayAll(), 7);
         for (uint256 i; i < v.length; i++) {
             assertGt(nvda.balanceOf(address(v[i])), 0);
         }

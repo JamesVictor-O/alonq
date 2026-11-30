@@ -65,6 +65,24 @@ export const VaultAbi = [
   { type: "event", name: "Closed", inputs: [{ name: "usdgOut", type: "uint256", indexed: false }] },
   {
     type: "event",
+    name: "SellCaughtUp",
+    inputs: [
+      { name: "token", type: "address", indexed: true },
+      { name: "tokenAmount", type: "uint256", indexed: false },
+      { name: "usdgAmount", type: "uint256", indexed: false },
+      { name: "feedPrice", type: "uint256", indexed: false },
+    ],
+  },
+  {
+    type: "event",
+    name: "Withdrawn",
+    inputs: [
+      { name: "token", type: "address", indexed: true },
+      { name: "amount", type: "uint256", indexed: false },
+    ],
+  },
+  {
+    type: "event",
     name: "WithdrawFailed",
     inputs: [
       { name: "token", type: "address", indexed: true },
@@ -124,4 +142,5 @@ export const ReactiveAbi = [
 export const Erc20MetaAbi = [
   { type: "function", name: "symbol", stateMutability: "view", inputs: [], outputs: [{ type: "string" }] },
   { type: "function", name: "decimals", stateMutability: "view", inputs: [], outputs: [{ type: "uint8" }] },
+  { type: "function", name: "balanceOf", stateMutability: "view", inputs: [{ type: "address" }], outputs: [{ type: "uint256" }] },
 ] as const;

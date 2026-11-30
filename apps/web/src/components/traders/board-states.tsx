@@ -1,18 +1,9 @@
 import Link from "next/link";
+import { LoaderFallback } from "@/components/loader/shape-loader";
 
-export function BoardSkeleton({ rows = 8 }: { rows?: number }) {
-  return (
-    <div aria-busy="true" aria-label="Loading traders" className="rounded-[24px] bg-card p-4">
-      {Array.from({ length: rows }, (_, i) => (
-        <div key={i} className="flex items-center gap-4 border-t border-hairline py-4 first:border-t-0 motion-safe:animate-pulse">
-          <div className="h-4 w-6 rounded bg-canvas" />
-          <div className="h-5 w-40 rounded bg-canvas" />
-          <div className="hidden h-5 w-24 rounded bg-canvas sm:block" />
-          <div className="ml-auto h-9 w-12 rounded-full bg-canvas" />
-        </div>
-      ))}
-    </div>
-  );
+/** While a board loads: the loader, centred in a card as tall as `rows` rows of the board, so nothing jumps. */
+export function BoardLoader({ rows = 8, label = "Loading traders" }: { rows?: number; label?: string }) {
+  return <LoaderFallback label={label} minHeight={rows * 69 + 32} className="rounded-[24px] bg-card" />;
 }
 
 export function BoardEmpty({ resetHref = "/traders" }: { resetHref?: string }) {
