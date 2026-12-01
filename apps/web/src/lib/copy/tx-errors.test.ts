@@ -16,4 +16,13 @@ describe("transaction errors", () => {
     expect(explainTxError(new Error("Transaction reverted"))).toMatch(/reverted onchain/);
     expect(explainTxError({ shortMessage: "Odd thing." })).toBe("Odd thing.");
   });
+  it("explains an eligibility signature the registry rejects (e.g. signed for an earlier deployment)", () => {
+    expect(explainTxError({ shortMessage: "reverted", cause: { data: { errorName: "BadSignature" } } })).toMatch(/sign it again/);
+    expect(explainTxError({ shortMessage: "reverted", cause: { data: { errorName: "WrongTerms" } } })).toMatch(/terms changed/);
+    expect(explainTxError({ shortMessage: "reverted", cause: { data: { errorName: "Expired" } } })).toMatch(/expired/);
+  });
+  it("doesn't call a failed pre-check an onchain revert", () => {
+    const e = new Error('The contract function "createVault" reverted.\n\nEstimate Gas Arguments:\n  from: 0x2e5d');
+    expect(explainTxError(e)).toMatch(/nothing was sent/);
+  });
 });

@@ -461,6 +461,63 @@ Tested in [`CopyLimits.t.sol`](contracts/test/CopyLimits.t.sol):
 
 ### Live on testnet: Base Sepolia (84532) + Reactive Lasna (5318007)
 
+Deployed on 1 Dec 2026 from the current code: swap-proof trade identification, rolling limits, shared gas budgets and the cron stop-loss sweep (Cron10000, about every 3 hours).
+
+Robinhood Chain's testnet isn't a Reactive origin ([Reactive's chain list](https://dev.reactive.network/origins-and-destinations)), so Base Sepolia stands in for Robinhood Chain, as both origin and destination. Reactive Lasna runs the reactive contract. Stock Tokens, USDG and price feeds are mocks. The mock venue emits Uniswap v4's `Swap` event, so trades are proven the same way as on Robinhood.
+
+The app and the indexer read these addresses from [`contracts/deployments/dev-base-sepolia-lasna.json`](contracts/deployments/dev-base-sepolia-lasna.json).
+
+| Contract | Chain | Address | Deploy transaction |
+|---|---|---|---|
+| `AlonqReactive` (the copy engine) | Reactive Lasna | [`0x81FcAC14cD9145A288D75249FE418c8B51399E22`](https://lasna.reactscan.net/address/0x81FcAC14cD9145A288D75249FE418c8B51399E22) | [`0xc83f2b31…`](https://lasna.reactscan.net/tx/0xc83f2b31cdc8916884bd6bf8c142ea10824886feb2dfd5758eeb085e47883ba7), pools registered in [`0xb98bb71d…`](https://lasna.reactscan.net/tx/0xb98bb71d98b69344983fd6ac6933d14605236c3d5aede622fbe079964241217a) |
+| `AlonqExecutor` (callback target) | Base Sepolia | [`0x05133207d93D71bF64e7d7dD53Ba33f35aEE98BF`](https://sepolia.basescan.org/address/0x05133207d93D71bF64e7d7dD53Ba33f35aEE98BF) | [`0x214d5fe6…`](https://sepolia.basescan.org/tx/0x214d5fe61cd533772a77d4d8d467d5770a09779d3f80711628039c62e3dbc5f9) |
+| `AlonqVaultFactory` | Base Sepolia | [`0xd6D1D75C225650dc03AC2817f074508aB7919d9f`](https://sepolia.basescan.org/address/0xd6D1D75C225650dc03AC2817f074508aB7919d9f) | [`0x2f606f9e…`](https://sepolia.basescan.org/tx/0x2f606f9ec8e5865d38b48aba936ed335469043c211b569a781b6404b5b2d6ed4) |
+| `AlonqVault` (implementation, cloned per follower) | Base Sepolia | [`0xb0726CCa1E436771e18A05c6c173841ef8e313A3`](https://sepolia.basescan.org/address/0xb0726CCa1E436771e18A05c6c173841ef8e313A3) | created by the factory deploy |
+| `TokenRegistry` | Base Sepolia | [`0x456dB5Ac92828B2f48bC0A68942932C415430216`](https://sepolia.basescan.org/address/0x456dB5Ac92828B2f48bC0A68942932C415430216) | [`0x7ae3dc2f…`](https://sepolia.basescan.org/tx/0x7ae3dc2ff678914ce2027902d9127e53ffe6784760c72d0a73d3fd19b6cc7734) |
+| `LeaderRegistry` | Base Sepolia | [`0x7A324b691BFA2A123A4C4c58F205f6C514a72740`](https://sepolia.basescan.org/address/0x7A324b691BFA2A123A4C4c58F205f6C514a72740) | [`0xc95e179c…`](https://sepolia.basescan.org/tx/0xc95e179c599d34f5d227c58138f9a24dd91d579b8a297c3880f05518ef10945d) |
+| `EligibilityRegistry` | Base Sepolia | [`0x4660701CCf722De04Fa4c5f6c8d23A824Fbf9dec`](https://sepolia.basescan.org/address/0x4660701CCf722De04Fa4c5f6c8d23A824Fbf9dec) | [`0x197bcea6…`](https://sepolia.basescan.org/tx/0x197bcea64151ebf641d39df4b9ba378a06edb031ad3c15c6c42e95d9d2f6ea05) |
+| `AlonqConfig` | Base Sepolia | [`0xA36cA5849D9f4A9B48CE6d62AB793ef0cC8E9953`](https://sepolia.basescan.org/address/0xA36cA5849D9f4A9B48CE6d62AB793ef0cC8E9953) | [`0x0bfb77bc…`](https://sepolia.basescan.org/tx/0x0bfb77bc186fdec5249c5525eefe744ff6a7202cd737f84bf7c237db32d8a8cb) |
+| Mock USDG | Base Sepolia | [`0x94F32f3623AbdD0D678bf30B4d7025c7B552187f`](https://sepolia.basescan.org/address/0x94F32f3623AbdD0D678bf30B4d7025c7B552187f) | [`0x8c96f72f…`](https://sepolia.basescan.org/tx/0x8c96f72f3268209fb3c60a53a498e42798b6454bbce81d4e942becdeef68f8f1) |
+| Mock NVDA / TSLA Stock Tokens | Base Sepolia | [`0x78cd1363…7F5a`](https://sepolia.basescan.org/address/0x78cd1363f25df678f7E4B551e6cB8b1392b87F5a) / [`0x0d6c51F1…D865`](https://sepolia.basescan.org/address/0x0d6c51F1f0b908e441f82f385D9c9E4fB73DD865) | [`0x4520208b…`](https://sepolia.basescan.org/tx/0x4520208b65b3a1a4edcf4c05ddaf04f6b6ed258b5fae9f01a6e2fa2efe38839d) / [`0xfc54e2a6…`](https://sepolia.basescan.org/tx/0xfc54e2a63ac034c2548e3847ddcad052c604195fdf3f5b6b85f96e618cee274d) |
+| `MockVenue` (where the leader trades; emits v4 `Swap`) | Base Sepolia | [`0x033D547bF791FB3d94D60f2bBF415813b6B03796`](https://sepolia.basescan.org/address/0x033D547bF791FB3d94D60f2bBF415813b6B03796) | [`0xd4021b63…`](https://sepolia.basescan.org/tx/0xd4021b6363e78d1f3938d73ff0c83bd1c5236db1b92ba6f6bce3886e0489b15d) |
+| `MockAdapter` (the vaults' swap route, with a settable pool price) | Base Sepolia | [`0xa23eB60423A40cD860E8112C648E58AdA20D560e`](https://sepolia.basescan.org/address/0xa23eB60423A40cD860E8112C648E58AdA20D560e) | [`0xc10d4664…`](https://sepolia.basescan.org/tx/0xc10d46642cdccbc3ac78be0bd7c42381a96735abe58c1aa0acaba51258dba824) |
+
+**Leader and followers:**
+- **Leader:** [`0xc91E9c4B…D6aC`](https://sepolia.basescan.org/address/0xc91E9c4Bb87DA53623BAfF446cbbBB9b818fD6aC), listed as "Ada (dev leader)" in [`0x7f33f84e…`](https://sepolia.basescan.org/tx/0x7f33f84ec3b7c125c3cb9ef996ad532ca573f3e5c96e626942ee09c77764214d).
+- **Vault A**, 1% price guard: [`0xc10602b8…638d`](https://sepolia.basescan.org/address/0xc10602b857438a92A73B3CC498f80fBA5942638d), created in [`0x72a18cee…`](https://sepolia.basescan.org/tx/0x72a18ceecadbabf3e11ba0808f7c09e6556a8b0b1544c54e6832b4593826effa).
+- **Vault B**, 0.5% price guard: [`0x5063DcbA…E4C7`](https://sepolia.basescan.org/address/0x5063DcbA47867b0aD58891c4765587687413E4C7), created in [`0x53fe58a1…`](https://sepolia.basescan.org/tx/0x53fe58a17f7de6916d87b0fa6adce96d8acb1004521bfdc20ea5ecfebbede755).
+- Each vault was funded with $100 of test USDG. Its first `FollowerCountChanged` is what made Reactive subscribe to the leader.
+
+**On Reactscan:** [reactive executions](https://lasna.reactscan.net/address/0x81FcAC14cD9145A288D75249FE418c8B51399E22?screen=reactive_executions) (every `react()` run) · [subscriptions](https://lasna.reactscan.net/address/0x81FcAC14cD9145A288D75249FE418c8B51399E22?screen=subscriptions) · [callbacks](https://lasna.reactscan.net/address/0x81FcAC14cD9145A288D75249FE418c8B51399E22?screen=callbacks).
+
+<a id="proof-of-execution"></a>
+
+### Proof of execution
+
+Every callback below is sent by Reactive's signer ([`0xF9F61C1D…14B0`](https://sepolia.basescan.org/address/0xF9F61C1D3325e2d4aBb55dd9e0Db84F7A0D914B0)) to the callback proxy (`0x476F…3585`). The proxy calls `AlonqExecutor.onLeaderTrade`. The vault results are decoded from the callback's own `Copied` and `Skipped` events, and `TradeProcessed` names the leader's transaction.
+
+| Trade id | The leader | Leader transaction (origin) | Reactive callback (destination) | Delay | Callback gas | What the vaults did |
+|---|---|---|---|---|---|---|
+| 1 | Bought $300 of NVDA | [`0x9462570f…`](https://sepolia.basescan.org/tx/0x9462570f7f31cbc4ad17870da8de052c356d31957564f15585eec3930530a831) | [`0xfdb02a54…`](https://sepolia.basescan.org/tx/0xfdb02a549cc3067883e8b68ccb597aa9a03acd1b634733193beb57102732840e) | 8 blocks (~16 s) | 619,419 | **A and B both copied:** bought $25.00 of NVDA (0.1378 shares) at the live feed price |
+| 2 | Sold half their NVDA | [`0x3391ec3d…`](https://sepolia.basescan.org/tx/0x3391ec3d2c91889f49586828e0d7a9e3f31c7e6dd76b76c058cc13a492b5bf52) | [`0x7f19cba9…`](https://sepolia.basescan.org/tx/0x7f19cba91a8b83fe8d07d4c82df9ca173ca386708634a9b3ed7f290a14624d09) | 6 blocks (~12 s) | 377,061 | **A and B both sold half:** 0.0689 shares for $12.50 each. The fraction was fixed when Reactive detected the sell |
+| 3 | Bought $300 of NVDA with the vaults' pool pushed 0.79% above the feed ([`0xcf60dd38…`](https://sepolia.basescan.org/tx/0xcf60dd38268bc35598ec5569217fea4ae600df8df49c839c9becfe783774f1b1)) | [`0x3bb5ebde…`](https://sepolia.basescan.org/tx/0x3bb5ebdef2fe1476af500c0769131c2b56abd5f5f47fdc2c1a3e296d0123ec65) | [`0x3f2acfb1…`](https://sepolia.basescan.org/tx/0x3f2acfb17d402652e75adfaf0c15336180d465ec31edad70294ee0d49ec5517e) | 5 blocks (~10 s) | 381,498 | **A copied:** within its 1% guard. **B skipped:** `PriceGuard`, 79 bps away against its 50 bps guard. The price was put back after the copy landed ([`0x5446f3e6…`](https://sepolia.basescan.org/tx/0x5446f3e6ce904211f1fca8d91836569bea7e110997a704b6e290e3f3391a6a9c)) |
+
+**What this deployment showed, including what went wrong:**
+- **Reactive running out of funds stops copying, and the missed trades are lost:**
+  - Between trades 1 and 2, the reactive contract ran out of lREACT. It went into debt (0.0127 lREACT), and Reactive stopped running it.
+  - A sell ([`0xc4fe559f…`](https://sepolia.basescan.org/tx/0xc4fe559fa6afaab1618ecf9c176a13d03e5fb80743ed5177f25e63f5ea638257)) and a buy ([`0x8955d387…`](https://sepolia.basescan.org/tx/0x8955d38779d0989053512bddc80fc0b645b6f57bb429c03bbde0b96afcd00c87)) made while it owed were never delivered, even after the debt was paid. They weren't queued.
+  - Recovery: fund it, call `coverDebt()`, then `AlonqExecutor.syncLeader` ([`0xa7820609…`](https://sepolia.basescan.org/tx/0xa7820609c6d62fa8730d2ef229fec33abaa6650670401fb85961379b3815d8be)) to resend the leader's real balances. Only then are later sells sized correctly again (trade 2 above).
+  - The app's health view treats any debt as "copying stopped".
+- **Cost:**
+  - On Lasna at 100 gwei, a `react()` run cost about 0.018 lREACT.
+  - A leader's trade triggers about three runs: their USDG transfer, the stock transfer and the pool `Swap`.
+  - A sync triggers one run per token.
+  - The leader subscription matches `Transfer` from any contract, so the leader's non-stock transfers are paid for too, though they're ignored cheaply. That is a known trade-off. Narrowing the subscription to listed tokens would cut it.
+  - Callbacks cost the executor almost nothing on Base Sepolia (about 0.0000055 ETH each).
+- **Delay:** 5–8 Base Sepolia blocks (2-second blocks) from the leader's trade to the copy, including Lasna processing. Robinhood mainnet isn't measured yet.
+
+### Earlier testnet deployment (retired 1 Dec 2026)
+
 Robinhood Chain's testnet isn't a Reactive origin ([Reactive's chain list](https://dev.reactive.network/origins-and-destinations)), so the full system runs on Base Sepolia, which plays Robinhood Chain (origin and destination), with Reactive Lasna running the reactive contract. The Stock Tokens, USDG and price feeds there are mocks. Addresses are also in [`contracts/deployments/dev-base-sepolia-lasna.json`](contracts/deployments/dev-base-sepolia-lasna.json).
 
 | Contract | Chain | Address | Deploy transaction |
@@ -481,26 +538,11 @@ The test leader is [`0xc91E9c4B…D6aC`](https://sepolia.basescan.org/address/0x
 
 **On Reactscan:** the reactive contract's [reactive executions](https://lasna.reactscan.net/address/0x51dc09F54B39cb69AD2F5a660d9819E7FCc2c8fd?screen=reactive_executions) (every `react()` run), [subscriptions](https://lasna.reactscan.net/address/0x51dc09F54B39cb69AD2F5a660d9819E7FCc2c8fd?screen=subscriptions) and [callbacks](https://lasna.reactscan.net/address/0x51dc09F54B39cb69AD2F5a660d9819E7FCc2c8fd?screen=callbacks). On 1 Dec 2026 it listed 33 reactive executions, 5 subscriptions and 10 callbacks. The 10 callbacks are the 10 trades in the table below.
 
-> **This deployment predates the latest hardening.** It runs the copy engine from before the swap-proof trade identification, the rolling limits and the gas-budget changes. It identifies a trade as a Stock Token transfer between the leader and the registered venue. Those changes are built and tested ([Status](#status)) and go live with the next deploy.
+> **Retired.** This deployment ran the copy engine from before the hardening round. It identified a trade as a Stock Token transfer between the leader and the registered venue. Its remaining funds were withdrawn on 1 Dec 2026, so it no longer copies. Its addresses and trades are kept here as a record.
 
-### Robinhood Chain mainnet (4663) + Reactive mainnet (1597)
+#### Its trades
 
-Not deployed yet. [`DeployRobinhood.s.sol`](contracts/script/DeployRobinhood.s.sol) targets chain 4663 with Reactive mainnet and the callback proxy below. Reactive lists Robinhood Chain as both an origin and a destination.
-
-**External addresses used**
-
-| | Address |
-|---|---|
-| Reactive system contract (subscriptions, callbacks, debt) | `0x8888888888888888888888888888888888888888` |
-| Callback proxy (Robinhood Chain, and Base Sepolia) | `0x476F44b11F5C942c58f4c8E3d0300E5710743585` |
-| Uniswap v4 PoolManager (Robinhood) | `0x8366a39cc670b4001a1121b8f6a443a643e40951` |
-| USDG (Robinhood) | `0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168` |
-
-<a id="proof-of-execution"></a>
-
-### Proof of execution
-
-Every leader trade on the live testnet deployment and the callback Reactive delivered for it. Each callback transaction is sent by Reactive's signer ([`0xF9F61C1D…14B0`](https://sepolia.basescan.org/address/0xF9F61C1D3325e2d4aBb55dd9e0Db84F7A0D914B0)) to the callback proxy (`0x476F…3585`). The proxy calls `AlonqExecutor.onLeaderTrade`, which runs every follower's vault. The vault results are decoded from each callback's `Copied` and `Skipped` events, and each event carries the leader's transaction hash (`originTx`).
+Every leader trade on that deployment and the callback Reactive delivered for it. Each callback transaction is sent by Reactive's signer ([`0xF9F61C1D…14B0`](https://sepolia.basescan.org/address/0xF9F61C1D3325e2d4aBb55dd9e0Db84F7A0D914B0)) to the callback proxy (`0x476F…3585`). The proxy calls `AlonqExecutor.onLeaderTrade`, which runs every follower's vault. The vault results are decoded from each callback's `Copied` and `Skipped` events, and each event carries the leader's transaction hash (`originTx`).
 
 | Trade id | Leader's trade | Leader transaction (origin) | Reactive callback (destination) | Delay | Callback gas | What the followers' vaults did |
 |---|---|---|---|---|---|---|
@@ -534,6 +576,19 @@ cast tx 0x7009742aac02e18f2ad1b3e2aab4094226c3901faf1343042867b0232e4dadab --rpc
 # The executor's record of trade 9, pointing back to the leader's sell
 cast logs --address 0x7A89366a3eB79c1cae9Fd6E2bb7CbF69F31C6a92 --from-block 63842379 --to-block 63842379 --rpc-url https://sepolia.base.org
 ```
+
+### Robinhood Chain mainnet (4663) + Reactive mainnet (1597)
+
+Not deployed yet. [`DeployRobinhood.s.sol`](contracts/script/DeployRobinhood.s.sol) targets chain 4663 with Reactive mainnet and the callback proxy below. Reactive lists Robinhood Chain as both an origin and a destination.
+
+**External addresses used**
+
+| | Address |
+|---|---|
+| Reactive system contract (subscriptions, callbacks, debt) | `0x8888888888888888888888888888888888888888` |
+| Callback proxy (Robinhood Chain, and Base Sepolia) | `0x476F44b11F5C942c58f4c8E3d0300E5710743585` |
+| Uniswap v4 PoolManager (Robinhood) | `0x8366a39cc670b4001a1121b8f6a443a643e40951` |
+| USDG (Robinhood) | `0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168` |
 
 ---
 
@@ -623,10 +678,18 @@ CI runs `forge fmt --check`, `forge build` and `forge test` on every push and pu
 - Web: 174 passed. Indexer: 55 passed.
 - `forge fmt --check`, lint, typecheck and the production build: all clean.
 
-**Local versus testnet.** Everything below runs locally. The contract tests use a mock of Reactive's system contract and callback proxy, which delivers callbacks with the gas Robinhood Chain's proxy really forwards (the requested limit less 130k, read onchain). Robinhood fork tests use the real Stock Tokens, Chainlink feeds and Uniswap v4 pools. Not yet run on any testnet with the current contracts:
-- delivery of a 6.35M copy callback and a 7M sweep callback (Reactive doesn't document a maximum);
-- the REACT cost of reacting to every registered pool's swaps;
-- end-to-end copies, duplicates and the health view against real events.
+**Local versus testnet.** Everything below runs locally. The contract tests use a mock of Reactive's system contract and callback proxy, which delivers callbacks with the gas Robinhood Chain's proxy really forwards (the requested limit less 130k, read onchain). Robinhood fork tests use the real Stock Tokens, Chainlink feeds and Uniswap v4 pools. **On the testnet deployment of 1 Dec 2026** (Base Sepolia + Lasna, [proof](#proof-of-execution)):
+- **Checked live:**
+  - end-to-end buy and sell copies, and a price-guard skip;
+  - a cron stop-loss sweep callback delivered with its full **7,000,000** gas limit ([`0x85ef8fe4…`](https://sepolia.basescan.org/tx/0x85ef8fe46cfbde228119d1d24e53d5dba05f650aa975f59146e9e23e9faba2fe), 2 vaults checked);
+  - copy callbacks of 3.35M (two vaults);
+  - no duplicate copies;
+  - the indexer and the app's activity and health views against these events;
+  - the `react()` cost: about 0.018 lREACT per run at 100 gwei.
+- **Still open:**
+  - a full 6.35M copy callback, which needs 4 vaults in one batch;
+  - all of these on Robinhood Chain itself;
+  - the 48-hour monitor dry run.
 
 **Gas assumptions** (`contracts/src/libraries/AlonqGas.sol`, measured in `CopyGas.t.sol`, `MaintainGas.t.sol`, `test/fork/CopyGas.fork.t.sol`):
 
@@ -702,20 +765,20 @@ Honest progress, updated as we build.
 | Build and CI: contracts compile, formatted, tested on every push | Done |
 | Copy loop proven on testnets (Base Sepolia → Reactive Lasna → Base Sepolia) | Done: 6 trades copied in 1.0–1.6 s, mean 1.37 s |
 | `AlonqReactive`: filtered subscriptions, parallel batch callbacks, leader add/remove from follower-count events, cron stop-loss sweep | Built, tested |
-| Trade identification in the copy engine: same-transaction v4 `Swap` proof, any router, sized at what the pool swapped, each origin log once | Built, tested with events modelled on measured Robinhood Chain data; not yet deployed. The indexer's rankings still use `tx.from` ([details](#trade-identification)) |
+| Trade identification in the copy engine: same-transaction v4 `Swap` proof, any router, sized at what the pool swapped, each origin log once | Built, tested with events modelled on measured Robinhood Chain data, live on the testnet (the mock venue emits v4 `Swap`). The indexer's rankings still use `tx.from` ([details](#trade-identification)) |
 | Automation health: funding, debt, last callback, pending batches, failed copies; user banner when copying is stopped | Built, tested |
 | `AlonqExecutor`: callback auth, trade valuation, batching with per-vault gas cap, follower lists, leader position snapshots, sweep | Built, tested |
 | `AlonqVault`: rules, sizing, price band, exposure cap, market-closed rule, stop-loss, sells-only/pause, close and withdraw | Built, tested |
-| Sell copies against divergent histories: fraction fixed at detection, owed sells carried and retried | Built, tested (24 cases); not yet deployed (needs the redeploy) |
-| Trade Guard and stock-safety monitor: ordered checks, asset restrictions by source, restrict-only monitor key with heartbeat, multiplier-change rule | Built, tested (28 contract cases, 11 policy cases); not yet deployed. App status card per stock not started |
-| Copy execution hardening: once-per-vault copies keyed by origin log, gas budgets in one shared library (copy 1.5M × 4, sweep 1.5M × 4), gas-aware sale loops | Built, tested locally and on a Robinhood fork; not yet deployed. Testnet checks of callback delivery at 6.35M / 7M are outstanding |
+| Sell copies against divergent histories: fraction fixed at detection, owed sells carried and retried | Built, tested (24 cases); live on the testnet (a half sell copied as half by both vaults) |
+| Trade Guard and stock-safety monitor: ordered checks, asset restrictions by source, restrict-only monitor key with heartbeat, multiplier-change rule | Built, tested (28 contract cases, 11 policy cases); deployed on the testnet without a monitor key (optional there). App status card per stock not started |
+| Copy execution hardening: once-per-vault copies keyed by origin log, gas budgets in one shared library (copy 1.5M × 4, sweep 1.5M × 4), gas-aware sale loops | Built, tested locally and on a Robinhood fork; live on the testnet: a 7M sweep callback delivered in full; a 6.35M copy callback is still to check |
 | App loading states: one shape-morphing loader for every data wait, indexer requests time out at 12–13s | Built, tested |
-| Compromised-callback limits: rolling 24-hour buy and copy limits per vault, owner-set | Built, tested (14 adversarial cases); not yet deployed |
+| Compromised-callback limits: rolling 24-hour buy and copy limits per vault, owner-set | Built, tested (16 cases); live on the testnet with the defaults (5 × the per-trade cap, 20 copies a day) |
 | Trade identification checked on 40 real Robinhood Chain transactions | Never wrong; 33 exact, 7 copied smaller or skipped ([details](#trade-identification)) |
 | `AlonqVaultFactory`: one-transaction create + deposit + rules + follow | Built, tested |
 | `TokenRegistry` (timelock, scaled prices, staleness and oracle-pause checks), `LeaderRegistry` | Built, tested |
 | `UniswapV4Swap` adapter (PoolManager direct, multi-hop), fork-tested on Robinhood mainnet: 8 real copies in one callback, 2.2M gas | Built, tested |
-| Full system live on testnets (Base Sepolia + Lasna): leader auto-subscribed, 10 leader trades copied or skipped by rule across up to 5 vaults, 3–12 blocks after the leader ([proof](#proof-of-execution)); 2 more trades got no callback (cause not established) | Done, on the pre-hardening build |
+| Full system live on testnets (Base Sepolia + Lasna) with the current code, redeployed 1 Dec 2026: buy and sell copies, a price-guard skip, a 7M cron sweep callback, indexed and shown in the app ([proof](#proof-of-execution)) | Done. Running out of lREACT stopped copying once, and the missed trades were lost (documented with the recovery) |
 | Mainnet deployment and proof transactions | Not started (needs Chainlink feed addresses, REACT, Robinhood ETH) |
 | App: discover traders, leader profile, copy setup, portfolio and vault dashboards, activity log, automation health | Built, running on the testnet deployment |
 | Leader studio (testnet only): the leader's wallet buys and sells test stocks and watches followers' copies arrive (`/app/studio`) | Built |

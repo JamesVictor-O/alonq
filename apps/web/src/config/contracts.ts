@@ -15,14 +15,14 @@ export const external = {
 
 /** The live dev deployment (contracts/deployments/dev-base-sepolia-lasna.json). Testnet, public. */
 const dev = {
-  vaultFactory: "0x2Abad8b8D3D0714F670FBA40276E3B5375d2f7B9",
-  executor: "0x7A89366a3eB79c1cae9Fd6E2bb7CbF69F31C6a92",
-  tokenRegistry: "0xD3672C737824998d0087075a39592E84B4FE4F75",
-  leaderRegistry: "0x17c9D44a3170a1fB921C19C8309C83f58C17716E",
-  eligibility: "0x02e5072aB4522fB32c12624f2CC9D40E8b49ba5d",
-  config: "0xF9ddB7Dc594f349f47C13D8b5DE484f8463714c9",
-  usdg: "0x96F7BA8E912840D9eB2f0b813A2aC02A2f45F7C6",
-  reactive: "0x51dc09F54B39cb69AD2F5a660d9819E7FCc2c8fd",
+  vaultFactory: "0xd6D1D75C225650dc03AC2817f074508aB7919d9f",
+  executor: "0x05133207d93D71bF64e7d7dD53Ba33f35aEE98BF",
+  tokenRegistry: "0x456dB5Ac92828B2f48bC0A68942932C415430216",
+  leaderRegistry: "0x7A324b691BFA2A123A4C4c58F205f6C514a72740",
+  eligibility: "0x4660701CCf722De04Fa4c5f6c8d23A824Fbf9dec",
+  config: "0xA36cA5849D9f4A9B48CE6d62AB793ef0cC8E9953",
+  usdg: "0x94F32f3623AbdD0D678bf30B4d7025c7B552187f",
+  reactive: "0x81FcAC14cD9145A288D75249FE418c8B51399E22",
 } as const satisfies Record<string, Address>;
 
 /**
@@ -31,15 +31,15 @@ const dev = {
  */
 export const devTrading = isDev
   ? {
-      venue: "0x2D6139aED59e3643fD92EdB11DfC8B8CB26F8ee8" as Address,
+      venue: "0x033D547bF791FB3d94D60f2bBF415813b6B03796" as Address,
       stocks: [
-        { symbol: "NVDA", address: "0x43622dD1861EA5728CDfC32AEa5D5335928D884E" as Address },
-        { symbol: "TSLA", address: "0x3B9C0fD5f74C9c04505a474602A31e4A08906875" as Address },
+        { symbol: "NVDA", address: "0x78cd1363f25df678f7E4B551e6cB8b1392b87F5a" as Address },
+        { symbol: "TSLA", address: "0x0d6c51F1f0b908e441f82f385D9c9E4fB73DD865" as Address },
       ],
     }
   : null;
 
-const ZERO ="0x0000000000000000000000000000000000000000" as Address;
+const ZERO = "0x0000000000000000000000000000000000000000" as Address;
 const env = (v: string | undefined, fallback: Address) => (v ? (v as Address) : fallback);
 
 /** ALONQ deployments. Env vars override; dev falls back to the live Base Sepolia deployment. */

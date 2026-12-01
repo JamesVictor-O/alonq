@@ -1,0 +1,58 @@
+{
+  "transactions": [
+    {
+      "hash": "0xb0a064583063eee68976555e7126b13396019654ff97ea0c3b2877ec99909813",
+      "transactionType": "CALL",
+      "contractName": null,
+      "contractAddress": "0xa23eb60423a40cd860e8112c648e58ada20d560e",
+      "function": "setPoolPrice(address,uint256)",
+      "arguments": [
+        "0x78cd1363f25df678f7E4B551e6cB8b1392b87F5a",
+        "182851200"
+      ],
+      "transaction": {
+        "from": "0xc91e9c4bb87da53623baff446cbbbb9b818fd6ac",
+        "to": "0xa23eb60423a40cd860e8112c648e58ada20d560e",
+        "gas": "0x91be",
+        "value": "0x0",
+        "input": "0x35bd2f4400000000000000000000000078cd1363f25df678f7e4b551e6cb8b1392b87f5a000000000000000000000000000000000000000000000000000000000ae61680",
+        "nonce": "0xd2",
+        "chainId": "0x14a34"
+      },
+      "additionalContracts": [],
+      "isFixedGasLimit": false
+    }
+  ],
+  "receipts": [
+    {
+      "status": "0x1",
+      "cumulativeGasUsed": "0x18703",
+      "logs": [],
+      "logsBloom": "0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "type": "0x2",
+      "transactionHash": "0xb0a064583063eee68976555e7126b13396019654ff97ea0c3b2877ec99909813",
+      "transactionIndex": "0x2",
+      "blockHash": "0x8a2fef39743172721c5e506459023d10bc02df06584f853e17e3782dfb418f7e",
+      "blockNumber": "0x3ef273c",
+      "gasUsed": "0x6984",
+      "effectiveGasPrice": "0x5b8d80",
+      "blobGasUsed": "0xae38",
+      "from": "0xc91e9c4bb87da53623baff446cbbbb9b818fd6ac",
+      "to": "0xa23eb60423a40cd860e8112c648e58ada20d560e",
+      "contractAddress": null,
+      "daFootprintGasScalar": "0x1be",
+      "l1BaseFeeScalar": "0x44d",
+      "l1BlobBaseFee": "0x31947398",
+      "l1BlobBaseFeeScalar": "0xa118b",
+      "l1Fee": "0xcc788af27",
+      "l1GasPrice": "0x8",
+      "l1GasUsed": "0x640"
+    }
+  ],
+  "libraries": [],
+  "pending": [],
+  "returns": {},
+  "timestamp": 1796122828159,
+  "chain": 84532,
+  "commit": "3798c1f"
+}

@@ -3,8 +3,8 @@
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useConfig, useReadContract } from "wagmi";
-import { signTypedData } from "wagmi/actions";
-import { encodeAbiParameters, stringToHex, type Address, type Hex } from "viem";
+import { signTypedData, simulateContract } from "wagmi/actions";
+import { decodeAbiParameters, encodeAbiParameters, stringToHex, type Address, type Hex } from "viem";
 import { alonq } from "@/config/contracts";
 import { attestationTuple, eligibilityAbi } from "@/config/abis";
 import { COUNTRY_CODES, TERMS_URL, restrictedCountries } from "@/config/eligibility";
@@ -20,7 +20,10 @@ import { FieldError, Note, primaryBtn } from "./ui";
 // A signed attestation not yet submitted (it goes in with createVault), kept per wallet and terms version so the
 // user signs once. The contract refuses signatures older than 7 days, so a stored one is reused for 6.
 const MAX_AGE_MS = 6 * 24 * 3600 * 1000;
-const keyFor = (address: Address, terms: number) => `alonq.eligibility.v1:${address.toLowerCase()}:${terms}`;
+// The signature is bound to the registry's EIP-712 domain (chain and contract), so the key names both: after a
+// redeploy, a proof signed for the old registry would be rejected (BadSignature) and must be signed again.
+const keyFor = (address: Address, terms: number) =>
+  `alonq.eligibility.v2:${chainId}:${alonq.eligibility.toLowerCase()}:${address.toLowerCase()}:${terms}`;
 const listeners = new Set<() => void>();
 const subscribe = (cb: () => void) => {
   listeners.add(cb);
@@ -53,10 +56,40 @@ export function useEligibility(address: Address | undefined) {
   const [session, setSession] = useState<{ key: string; proof: Hex } | null>(null);
   const stored = useSyncExternalStore(subscribe, () => readProof(address, terms.data), () => null);
   const key = address && terms.data !== undefined ? keyFor(address, terms.data) : null;
-  const proof = stored ?? (session && session.key === key ? session.proof : null);
+  const candidate = stored ?? (session && session.key === key ? session.proof : null);
+  // A stored signature is only trusted once the registry would accept it: simulate submit() with it. A signature for
+  // an earlier deployment, other terms or past its age is dropped here, so the person signs again instead of
+  // hitting a failed vault creation. A network error keeps it (the create step reports any real problem).
+  const config = useConfig();
+  const valid = useQuery({
+    queryKey: ["eligibility-proof", chainId, alonq.eligibility, candidate],
+    enabled: onchain.data === false && candidate !== null,
+    staleTime: 60_000,
+    retry: false,
+    queryFn: async () => {
+      try {
+        const [a, sig] = decodeAbiParameters([attestationTuple, { type: "bytes" }], candidate!);
+        await simulateContract(config, { chainId, address: alonq.eligibility, abi: eligibilityAbi, functionName: "submit", args: [a, sig], account: address });
+        return true;
+      } catch (e) {
+        const rejected = /BadSignature|Expired|WrongTerms|NotEligible|decode|size/i.test(e instanceof Error ? `${e.name} ${e.message}` : String(e));
+        if (rejected && key) {
+          try {
+            localStorage.removeItem(key);
+          } catch {
+            /* storage blocked */
+          }
+          setSession(null);
+          listeners.forEach((l) => l());
+        }
+        return !rejected;
+      }
+    },
+  });
+  const proof = candidate !== null && valid.data !== false ? candidate : null;
   return {
-    loading: onchain.isLoading || terms.isLoading,
-    passed: onchain.data === true || proof !== null,
+    loading: onchain.isLoading || terms.isLoading || (onchain.data === false && candidate !== null && valid.isLoading),
+    passed: onchain.data === true || (proof !== null && valid.data === true),
     /** The bytes createVault takes: empty when already attested onchain. */
     proof: onchain.data === true ? ("0x" as Hex) : (proof ?? ("0x" as Hex)),
     save: (p: Hex) => {

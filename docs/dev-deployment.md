@@ -13,8 +13,13 @@ All commands run from `contracts/` with `contracts/.env` loaded (`set -a; source
 
 ## Cost and funding
 
-Dry-run estimate: about 0.23 lREACT of gas on Lasna plus 0.3 lREACT funding for `AlonqReactive` (`REACTIVE_FUNDING`),
-and about 0.0002 ETH of gas on Base Sepolia plus 0.002 ETH funding for `AlonqExecutor`. Check both tanks any
+Measured on the 1 Dec 2026 deploy:
+- **Lasna deploy gas:** about 0.4 lREACT at 100 gwei. Forge's estimate doubles the gas price, so pass `--legacy` to use the real one.
+- **Base Sepolia deploy gas:** about 0.0001 ETH.
+- **Running costs:**
+  - Every `react()` run costs `AlonqReactive` about 0.018 lREACT. A leader's trade is about three runs (their USDG transfer, the stock transfer and the pool `Swap`), and each cron tick is one.
+  - A copy callback costs `AlonqExecutor` about 0.0000055 ETH.
+- **Funding:** give `AlonqReactive` at least 0.5 lREACT for a demo session (`REACTIVE_FUNDING`). If it runs dry it goes into debt, and Reactive drops every event until `coverDebt()`. The trades made meanwhile are lost, not queued; resync with `AlonqExecutor.syncLeader`. 0.0005 ETH is plenty for `AlonqExecutor` (`EXECUTOR_FUNDING`). Check both tanks any
 time with `pnpm check-funding` from the repo root (any debt stops all execution). Get lREACT from Reactive's
 faucet contract on Base Sepolia (1 ETH → 100 lREACT, never more than 5 ETH per transaction):
 
@@ -29,7 +34,7 @@ Spare fees can be recovered later: `AlonqReactive.withdrawFees` (owner) and `Alo
 ## 1. Deploy
 
 ```bash
-forge script script/DeployDev.s.sol --multi --broadcast
+forge script script/DeployDev.s.sol --multi --broadcast --legacy --slow
 ```
 
 Writes `deployments/dev-base-sepolia-lasna.json` (addresses, chain IDs and start blocks for the indexer).

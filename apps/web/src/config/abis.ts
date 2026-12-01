@@ -34,6 +34,11 @@ export const attestationTuple = {
  * viem can name them and the app can explain them. */
 const errors = [
   { type: "error", name: "InvalidRules", inputs: [] },
+  // EligibilityRegistry.submit, reached through the factory's createVault.
+  { type: "error", name: "WrongTerms", inputs: [] },
+  { type: "error", name: "Expired", inputs: [] },
+  { type: "error", name: "NotEligible", inputs: [] },
+  { type: "error", name: "BadSignature", inputs: [] },
   { type: "error", name: "NotOwner", inputs: [] },
   { type: "error", name: "NotExecutor", inputs: [] },
   { type: "error", name: "NotFactory", inputs: [] },
@@ -249,6 +254,12 @@ export const executorAbi = [
 export const eligibilityAbi = [
   { type: "function", name: "termsVersion", stateMutability: "view", inputs: [], outputs: [{ type: "uint32" }] },
   { type: "function", name: "isEligible", stateMutability: "view", inputs: [{ name: "wallet", type: "address" }], outputs: [{ type: "bool" }] },
+  /** Anyone may submit a signed attestation; the app only simulates it, to check a stored one still verifies. */
+  { type: "function", name: "submit", stateMutability: "nonpayable", inputs: [attestationTuple, { name: "signature", type: "bytes" }], outputs: [] },
+  { type: "error", name: "WrongTerms", inputs: [] },
+  { type: "error", name: "Expired", inputs: [] },
+  { type: "error", name: "NotEligible", inputs: [] },
+  { type: "error", name: "BadSignature", inputs: [] },
 ] as const;
 
 export const configAbi = [
