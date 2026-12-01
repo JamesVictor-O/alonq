@@ -70,6 +70,20 @@ contract AlonqVault is ReentrancyGuard {
     /// every token is reached across calls.
     uint256 internal saleCursor;
 
+    /// @notice Rolling 24-hour limits on what copies can do, whatever the callbacks claim: a ceiling on the damage a
+    /// compromised callback path could do by sending many valid-looking trades. Each limit is a bucket that refills
+    /// continuously over 24 hours (no reset at midnight to burst through). Only successful copies use it.
+    struct Limits {
+        uint128 dailyBuyUsd; // USDG spent on copied buys, across all tokens
+        uint32 dailyCopies; // copied buys and sells (stop-loss and sweep sales don't count: they open nothing)
+    }
+
+    Limits internal _limits;
+    uint128 internal buyUsed; // USDG, as of buyAt
+    uint64 internal buyAt;
+    uint128 internal copyUsed; // copies × 1e18, as of copyAt
+    uint64 internal copyAt;
+
     /// @notice The price a copy is checked against, and which guard applies.
     struct Px {
         uint256 price; // USDG units per whole token (feed price; already includes the uiMultiplier)
@@ -92,6 +106,7 @@ contract AlonqVault is ReentrancyGuard {
     event Followed(address indexed leader);
     event Unfollowed(address indexed leader);
     event RulesUpdated(Rules rules);
+    event LimitsUpdated(uint256 dailyBuyUsd, uint256 dailyCopies);
     event Paused(Mode mode);
     event Resumed();
     event Deposited(uint256 amount);
@@ -137,6 +152,7 @@ contract AlonqVault is ReentrancyGuard {
     error NotExecutor();
     error NotFactory();
     error AlreadyInitialized();
+    error InvalidLimits();
 
     modifier onlyOwner() {
         if (msg.sender != owner) revert NotOwner();
@@ -170,6 +186,9 @@ contract AlonqVault is ReentrancyGuard {
         (owner, _rules, netDeposits) = (owner_, rules_, deposited);
         emit Initialized(owner_, leader_, deposited);
         emit RulesUpdated(rules_);
+        // Defaults: five maximum-size buys and twenty copies a day. The owner can change them any time.
+        uint256 daily = uint256(rules_.maxPerTradeUsd) * 5;
+        _setLimits(daily > type(uint128).max ? type(uint128).max : daily, 20);
         if (leader_ != address(0)) _follow(leader_);
     }
 
@@ -231,6 +250,18 @@ contract AlonqVault is ReentrancyGuard {
             emit Withdrawn(address(USDG), out);
         }
         emit Closed(out);
+    }
+
+    /// @notice The rolling 24-hour limits on copies (see `Limits`). Owner only; usage so far carries over.
+    function setLimits(uint256 dailyBuyUsd, uint256 dailyCopies) external onlyOwner {
+        _setLimits(dailyBuyUsd, dailyCopies);
+    }
+
+    /// @notice The limits, and what's left of each right now (buys in USDG, copies whole).
+    function limits() external view returns (Limits memory set, uint256 buyLeftUsd, uint256 copiesLeft) {
+        set = _limits;
+        buyLeftUsd = _buyLeft();
+        copiesLeft = _copiesLeft() / WAD;
     }
 
     function setRules(Rules calldata rules_) external onlyOwner {
@@ -343,6 +374,13 @@ contract AlonqVault is ReentrancyGuard {
         uint256 size;
         (size, why) = _buySize(t.token, leaderUsd, px);
         if (why != SkipReason.None) return _skip(t, why);
+        // The rolling limits: a smaller buy if that's what's left (and still above the minimum), else none.
+        if (_copiesLeft() < WAD) return _skip(t, SkipReason.DailyLimit);
+        uint256 left = _buyLeft();
+        if (size > left) {
+            if (left < _rules.minTradeUsd) return _skip(t, SkipReason.DailyLimit);
+            size = left;
+        }
 
         uint256 minOut = PriceGuard.minTokensOut(size, px.price, px.decimals, px.guardBps);
         uint256 refOut = PriceGuard.minTokensOut(size, px.price, px.decimals, 0);
@@ -351,6 +389,7 @@ contract AlonqVault is ReentrancyGuard {
         if (!ok) return _skipGuard(t, failed, px, deviation);
 
         held.add(t.token);
+        _useLimits(size); // only now: a failed swap uses nothing
         _fee(t.tradeId);
         _copied(t, size, out, px);
         return Outcome.Copied;
@@ -406,6 +445,11 @@ contract AlonqVault is ReentrancyGuard {
         if (o > bal) o = bal;
         o += (bal - o) * fractionWad / WAD;
         owed[t.token] = o;
+        // Over the copy limit: still owed, and the sweep sells it (sweep sales open nothing, so they don't count).
+        if (_copiesLeft() < WAD) {
+            emit SellOwed(t.token, o);
+            return _skip(t, SkipReason.DailyLimit);
+        }
 
         Sale memory s = _sellOwed(t.token);
         if (s.why != SkipReason.None) {
@@ -416,9 +460,56 @@ contract AlonqVault is ReentrancyGuard {
             return _skip(t, s.why);
         }
         if (s.emptied) held.remove(t.token);
+        _useLimits(0);
         _fee(t.tradeId);
         _copied(t, s.out, s.amount, s.px);
         return Outcome.Copied;
+    }
+
+    // ------------------------------------------------------------------------- rolling limits
+
+    function _setLimits(uint256 dailyBuyUsd, uint256 dailyCopies) internal {
+        if (
+            dailyBuyUsd == 0 || dailyBuyUsd > type(uint128).max || dailyCopies == 0
+                || dailyCopies > type(uint32).max
+        ) {
+            revert InvalidLimits();
+        }
+        // casting is safe: both checked above
+        // forge-lint: disable-next-line(unsafe-typecast)
+        _limits = Limits(uint128(dailyBuyUsd), uint32(dailyCopies));
+        emit LimitsUpdated(dailyBuyUsd, dailyCopies);
+    }
+
+    /// @dev What a bucket holds now: its level at `at`, less what has drained since (the whole capacity per 24h).
+    function _level(uint256 used, uint256 at, uint256 capacity) internal view returns (uint256) {
+        uint256 drained = (block.timestamp - at) * capacity / 1 days;
+        return used > drained ? used - drained : 0;
+    }
+
+    function _buyLeft() internal view returns (uint256) {
+        uint256 cap = _limits.dailyBuyUsd;
+        uint256 level = _level(buyUsed, buyAt, cap);
+        return cap > level ? cap - level : 0;
+    }
+
+    function _copiesLeft() internal view returns (uint256) {
+        uint256 cap = uint256(_limits.dailyCopies) * WAD;
+        uint256 level = _level(copyUsed, copyAt, cap);
+        return cap > level ? cap - level : 0;
+    }
+
+    /// @dev A successful copy: one copy, and `usd` of buying.
+    function _useLimits(uint256 usd) internal {
+        uint256 copies = _level(copyUsed, copyAt, uint256(_limits.dailyCopies) * WAD) + WAD;
+        // casting is safe: a level never exceeds its capacity plus one copy, far below 2^128
+        // forge-lint: disable-next-line(unsafe-typecast)
+        (copyUsed, copyAt) = (uint128(copies), uint64(block.timestamp));
+        if (usd > 0) {
+            uint256 bought = _level(buyUsed, buyAt, _limits.dailyBuyUsd) + usd;
+            // forge-lint: disable-next-line(unsafe-typecast)
+            (buyUsed, buyAt) = (uint128(bought), uint64(block.timestamp));
+        }
     }
 
     /// @dev Sell what's owed in `token` within the guard: all of it when what would be left is worth less

@@ -42,8 +42,16 @@ contract AlonqExecutor is AbstractCallback {
     address public factory;
     mapping(address vault => bool) public isVault;
     address[] public allVaults;
+    /// @dev A leader's follower slots, in a fixed order: an unfollow empties its slot (address(0)) instead of moving
+    /// another follower into it, so a batch's range never shifts under an in-flight trade; a new follower fills a
+    /// free slot. The list resets when the last follower leaves.
     mapping(address leader => address[]) internal followers;
+    mapping(address leader => uint256[]) internal freeSlots;
+    mapping(address leader => uint256) internal active; // followers, not counting empty slots
     mapping(address vault => uint256) internal slot; // index + 1 in followers[leaderOf[vault]]
+    /// @notice The block a vault started following its leader: trades from before it are never copied to it, even
+    /// when a later batch of that trade reaches its slot.
+    mapping(address vault => uint256) public followedAt;
     mapping(address vault => address) public leaderOf;
     /// @notice Each leader trade is copied at most once per vault. Keyed by the origin log (`tradeKey`), which is
     /// the same on every delivery and in every batch, and by the vault's address, so a follower that moved in the
@@ -53,7 +61,9 @@ contract AlonqExecutor is AbstractCallback {
     mapping(bytes32 tradeKey => mapping(address vault => bool)) public copied;
 
     event VaultRegistered(address indexed vault);
-    /// @notice AlonqReactive tracks this to subscribe to a leader on the first follower and drop them after the last.
+    /// @notice AlonqReactive tracks this to subscribe to a leader on the first follower and drop them after the last,
+    /// and to plan a trade's batches. `count` is the leader's follower slots (empty ones included): 0 only when nobody
+    /// follows.
     event FollowerCountChanged(address indexed leader, uint256 count);
     /// @notice A leader's real balance of a Stock Token at this point in the chain. AlonqReactive replaces
     /// its record of the position with it, so sell fractions start (and, after a resync, stay) exact.
@@ -99,6 +109,7 @@ contract AlonqExecutor is AbstractCallback {
     error LeaderNotListed();
     error AlreadyFollowing();
     error NotFollowing();
+    error NoSuchBatch();
 
     /// @param callbackProxy Reactive callback proxy on this chain.
     /// @param reactiveContract The AlonqReactive contract on Reactive Network (the only callback sender).
@@ -139,28 +150,43 @@ contract AlonqExecutor is AbstractCallback {
         if (!isVault[msg.sender]) revert OnlyVault();
         if (leaderOf[msg.sender] != address(0)) revert AlreadyFollowing();
         if (!LEADERS.isListed(leader)) revert LeaderNotListed();
-        followers[leader].push(msg.sender);
-        slot[msg.sender] = followers[leader].length;
+        address[] storage list = followers[leader];
+        uint256[] storage free = freeSlots[leader];
+        if (free.length > 0) {
+            uint256 i = free[free.length - 1];
+            free.pop();
+            list[i] = msg.sender;
+            slot[msg.sender] = i + 1;
+        } else {
+            list.push(msg.sender);
+            slot[msg.sender] = list.length;
+        }
         leaderOf[msg.sender] = leader;
-        emit FollowerCountChanged(leader, followers[leader].length);
+        followedAt[msg.sender] = block.number;
+        active[leader]++;
+        emit FollowerCountChanged(leader, list.length);
         // First follower: AlonqReactive subscribes now, so give it the positions the leader already holds.
         // Zero balances are left out (a new subscription starts every position at zero).
-        if (followers[leader].length == 1) _snapshot(leader, REGISTRY.allTokens(), true);
+        if (active[leader] == 1) _snapshot(leader, REGISTRY.allTokens(), true);
     }
 
-    /// @notice Called by a vault when its owner unfollows or switches leader. O(1) swap-and-pop.
+    /// @notice Called by a vault when its owner unfollows or switches leader. O(1): the slot is emptied, never filled
+    /// by moving another follower, so no follower changes position while a trade's batches are in flight.
     function removeFollower(address leader) external {
         if (!isVault[msg.sender]) revert OnlyVault();
         if (leaderOf[msg.sender] != leader || slot[msg.sender] == 0) revert NotFollowing();
-        address[] storage list = followers[leader];
         uint256 i = slot[msg.sender] - 1;
-        address last = list[list.length - 1];
-        list[i] = last;
-        slot[last] = i + 1;
-        list.pop();
+        followers[leader][i] = address(0);
         delete slot[msg.sender];
         delete leaderOf[msg.sender];
-        emit FollowerCountChanged(leader, list.length);
+        delete followedAt[msg.sender];
+        if (--active[leader] == 0) {
+            delete followers[leader]; // the last one left: start clean (AlonqReactive unsubscribes on 0)
+            delete freeSlots[leader];
+        } else {
+            freeSlots[leader].push(i);
+        }
+        emit FollowerCountChanged(leader, followers[leader].length);
     }
 
     // ============================================================================== callbacks
@@ -183,7 +209,10 @@ contract AlonqExecutor is AbstractCallback {
         bytes32 key = tradeKey(t);
 
         for (uint256 i = cursor; i < end; i++) {
-            _copyOne(AlonqVault(list[i]), t, valueOrFraction, key);
+            address v = list[i];
+            // An empty slot, or a follower who joined after the trade: nothing to copy.
+            if (v == address(0) || followedAt[v] > t.originBlock) continue;
+            _copyOne(AlonqVault(v), t, valueOrFraction, key);
         }
         _processed(t, valueOrFraction, cursor, end > cursor ? end - cursor : 0);
         if (end < n && end >= planned) emit BatchPending(t.tradeId, t.leader, end);
@@ -219,6 +248,16 @@ contract AlonqExecutor is AbstractCallback {
         _snapshot(leader, tokens, false);
     }
 
+    /// @notice Ask again for a trade's batch from `cursor` (BatchPending), when its continuation never arrived: the
+    /// indexer's health view lists batches still pending. Safe to repeat: each vault copies a trade at most once.
+    /// Operator only: each request costs a react() and a callback.
+    function requestBatch(uint256 tradeId, address leader, uint256 cursor) external {
+        if (msg.sender != DEPLOYER) revert OnlyDeployer();
+        // Only a batch that has followers to reach: anything else would cost a callback and show as a stuck batch.
+        if (cursor >= followers[leader].length) revert NoSuchBatch();
+        emit BatchPending(tradeId, leader, cursor);
+    }
+
     /// @notice Pay any outstanding callback debt from this contract's ETH balance.
     function coverDebt() external {
         uint256 debt = _SERVICE_PROVIDER.debt(address(this));
@@ -239,10 +278,17 @@ contract AlonqExecutor is AbstractCallback {
         return (address(this).balance, _SERVICE_PROVIDER.debt(address(this)));
     }
 
+    /// @notice How many vaults follow `leader` now.
     function followerCount(address leader) external view returns (uint256) {
+        return active[leader];
+    }
+
+    /// @notice The leader's follower slots, empty ones included (what a trade's batches cover).
+    function followerSlots(address leader) external view returns (uint256) {
         return followers[leader].length;
     }
 
+    /// @notice Followers in slots [from, to); address(0) is an empty slot.
     function followersOf(address leader, uint256 from, uint256 to)
         external
         view

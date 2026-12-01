@@ -61,6 +61,9 @@ contract MaintainGasTest is Fixture {
         r.maxPerStockBps = 10_000;
         r.stopLossFloorUsd = floor;
         vault = _newVault(name, 100_000e6, r);
+        // These tests build large positions fast to measure gas, not the rolling limits (test/CopyLimits.t.sol).
+        vm.prank(makeAddr(name));
+        vault.setLimits(type(uint128).max, 1_000_000);
         for (uint256 i; i < held; i++) {
             _copy(vault, address(toks[i]), true, 2000e6, i + 1);
         }

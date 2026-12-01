@@ -36,6 +36,10 @@ abstract contract DeployBase is Script {
         address sequencerFeed; // Chainlink L2 Sequencer Uptime Feed, or address(0)
         uint32 maxHeldAge;
         address monitor; // stock-safety monitor key (restrict-only); address(0): no monitor gate (dev only)
+        address poolSource; // where the Stock Token pools' Swap events come from (the v4 PoolManager)
+        bytes32[] poolIds; // the listed tokens' pools: a leader's transfer is a trade only with a swap in one
+        address[] poolTokens;
+        bool[] poolTokenIs0;
         uint256 feePerCopyUsd; // USDG units, at most $0.50
         address feeRecipient;
         uint256 batchSize; // vaults per callback
@@ -105,8 +109,27 @@ abstract contract DeployBase is Script {
         k.reactive = new AlonqReactive{ value: c.reactiveFunding }(
             c.destChainId, address(k.executor), tokens, c.venues, c.batchSize, c.cronSource, c.cronTopic
         );
+        _registerPools(k.reactive, c);
         vm.stopBroadcast();
         require(address(k.reactive) == predicted, "reactive address != prediction: rerun the deploy");
+    }
+
+    /// @dev Registers the Stock Token pools (and subscribes to their Swap events) in chunks, to stay well inside a
+    /// transaction's gas.
+    function _registerPools(AlonqReactive reactive, Config memory c) internal {
+        require(c.poolIds.length > 0, "no Stock Token pools: nothing could ever be copied");
+        uint256 chunk = 40;
+        for (uint256 from; from < c.poolIds.length; from += chunk) {
+            uint256 n = c.poolIds.length - from < chunk ? c.poolIds.length - from : chunk;
+            bytes32[] memory ids = new bytes32[](n);
+            address[] memory toks = new address[](n);
+            bool[] memory is0 = new bool[](n);
+            for (uint256 i; i < n; i++) {
+                (ids[i], toks[i], is0[i]) =
+                    (c.poolIds[from + i], c.poolTokens[from + i], c.poolTokenIs0[from + i]);
+            }
+            reactive.setPools(c.poolSource, ids, toks, is0);
+        }
     }
 
     /// @dev Writes the core addresses (plus anything already serialized under KEY) to `path`.

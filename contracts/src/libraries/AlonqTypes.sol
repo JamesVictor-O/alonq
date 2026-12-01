@@ -58,7 +58,8 @@ enum SkipReason {
     ClosingOnly, // the asset is restricted to closing positions: no new buys
     Halted, // the asset is halted: no new buys
     MonitorStale, // the stock-safety monitor hasn't reported recently: no new buys until it does
-    MultiplierChange // a corporate-action multiplier change is close, or the price hasn't caught up with it
+    MultiplierChange, // a corporate-action multiplier change is close, or the price hasn't caught up with it
+    DailyLimit // the vault's rolling 24-hour buy or copy limit is used up (AlonqVault.setLimits)
 }
 
 /// @notice An asset's execution status, from the most restrictive source. Both restrictions block new copy

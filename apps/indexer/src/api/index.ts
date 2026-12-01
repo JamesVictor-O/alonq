@@ -7,7 +7,7 @@ import { PERIODS, type Period, type Style } from "../../../web/src/lib/traders/t
 import { SORTS, type SortKey } from "../../../web/src/lib/traders/source";
 import { snapshot, untracked } from "./dataset";
 import { lookupEns } from "./ens";
-import { copyLatency, lastLeaderTrade, vaultActivityFor } from "./vaults";
+import { copyLatency, executionHealth, lastLeaderTrade, vaultActivityFor } from "./vaults";
 import { markets } from "../../lib/markets";
 
 /**
@@ -113,6 +113,12 @@ app.get("/vaults/activity", async (c) => {
 
 /** Median copy latency over the last 7 days, from Copied events. */
 app.get("/vaults/latency", async (c) => c.json(await copyLatency(7)));
+
+/** The copy engine's recent callbacks, for the automation health view; `indexedThrough` says how current it is. */
+app.get("/health/execution", async (c) => {
+  const s = await snapshot().catch(() => null);
+  return c.json({ indexedThrough: s?.source.asOf ?? null, ...(await executionHealth()) });
+});
 
 /** When a leader last traded a Stock Token (unix seconds), or null. */
 app.get("/leaders/:address/last", async (c) => {

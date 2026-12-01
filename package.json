@@ -18,6 +18,8 @@
     "indexer": "pnpm --filter indexer dev",
     "check-funding": "node scripts/check-reactive-funding.ts",
     "check-feeds": "node scripts/check-feeds.ts",
+    "stock-pools": "node scripts/stock-pools.ts",
+    "trade-fixtures": "node scripts/trade-fixtures.ts",
     "route-candidates": "node scripts/route-candidates.ts",
     "find-routes": "pnpm --filter indexer exec node scripts/find-routes.ts"
   }

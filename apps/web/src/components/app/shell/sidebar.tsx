@@ -20,7 +20,8 @@ const main: Item[] = [
   { href: "/app/portfolio", label: "Portfolio", icon: PieChart },
   { href: "/traders", label: "Find traders", icon: Users },
   { href: "/activity", label: "Activity", icon: ScrollText },
-  { href: "/app/studio", label: "Leader studio", icon: Radio, soon: true },
+  // Testnet: the leader's test trades (app/app/studio). Mainnet leaders trade where they already do.
+  { href: "/app/studio", label: "Leader studio", icon: Radio, soon: !isDev },
 ];
 
 /** Overview only on /app itself; sections on their sub-pages too (stock boards belong to Find traders, vaults to Portfolio). */

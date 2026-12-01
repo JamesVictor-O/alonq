@@ -181,3 +181,23 @@ export const vaultToken = onchainTable("vault_token", (t) => ({
   symbol: t.text().notNull(),
   decimals: t.integer().notNull(),
 }));
+
+/**
+ * The executor's callbacks, for the automation health view: when a copy callback or a stop-loss sweep last ran on
+ * the destination chain, and how many duplicate deliveries it ignored. One row (id "executor").
+ */
+export const executorHealth = onchainTable("executor_health", (t) => ({
+  id: t.text().primaryKey(),
+  lastTradeAt: t.integer(),
+  lastSweepAt: t.integer(),
+  duplicates: t.integer().notNull(),
+}));
+
+/** A trade's next batch that the executor asked for (BatchPending) and that hasn't run yet: removed when it does. */
+export const pendingBatch = onchainTable("pending_batch", (t) => ({
+  id: t.text().primaryKey(), // `${tradeId}-${cursor}`
+  tradeId: t.bigint().notNull(),
+  cursor: t.bigint().notNull(),
+  time: t.integer().notNull(),
+}));
+

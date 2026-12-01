@@ -11,10 +11,14 @@ import { AlonqGas } from "./libraries/AlonqGas.sol";
 /// @title AlonqReactive
 /// @notice Lives on Reactive Network. For every leader with at least one follower it holds exactly two
 /// subscriptions on the origin chain: ERC-20 Transfer from ANY contract with the leader as sender (topic1)
-/// or as receiver (topic2). In react() it keeps only allowlisted Stock Tokens and classifies by counterparty:
-/// tokens arriving FROM an allowlisted venue are a BUY, tokens sent TO one are a SELL, anything else is a
-/// plain transfer (logged, never copied). Every transfer also updates its record of the leader's position, so
-/// a sell's fraction is fixed at detection (see `positionOf`). A trade fans out as parallel callbacks to AlonqExecutor, one per
+/// or as receiver (topic2). It also subscribes to the Uniswap v4 `Swap` event of each registered Stock Token
+/// pool (`setPools`). A leader's Stock Token transfer is a trade only when the same transaction swapped that token
+/// in a registered pool in the same direction: tokens in with a buy swap is a BUY, tokens out with a sell swap is a
+/// SELL, sized at most at what the pool swapped. Whatever route delivered them (the PoolManager, a Universal Router
+/// or another router), the swap is the proof; a transfer with no swap (a gift, a wallet move, a liquidity deposit
+/// or withdrawal) is never copied and is logged as TransferIgnored. The two events are paired in either order.
+/// Every transfer also updates its record of the leader's position, so a sell's fraction is fixed at detection
+/// (see `positionOf`). A trade fans out as parallel callbacks to AlonqExecutor, one per
 /// batch of followers, each sized for its batch.
 /// @dev Any debt on this contract (REACT) or on the executor (destination ETH) stops execution: see
 /// `funding()` and scripts/check-reactive-funding.ts.
@@ -28,6 +32,9 @@ contract AlonqReactive is AbstractReactive {
     uint256 internal constant LEADER_POSITION_TOPIC =
         uint256(keccak256("LeaderPosition(address,address,uint256)"));
     uint256 internal constant WAD = 1e18;
+    /// @notice Uniswap v4 PoolManager's Swap: amounts are the swapper's deltas (positive: received from the pool).
+    uint256 internal constant SWAP_TOPIC =
+        uint256(keccak256("Swap(bytes32,address,int128,int128,uint160,uint128,int24,uint24)"));
 
     string internal constant ON_TRADE =
         "onLeaderTrade(address,(uint256,address,address,bool,uint256,bytes32,uint256,uint256,uint256),uint256,uint256,uint256)";
@@ -57,7 +64,7 @@ contract AlonqReactive is AbstractReactive {
     /// @notice Followers per callback (default 10).
     uint256 public batchSize;
     mapping(address => bool) public isToken; // official Stock Tokens
-    mapping(address => bool) public isVenue; // Uniswap v4 PoolManager, Universal Router, v3 pools, Rialto
+    mapping(address => bool) public isVenue; // where registered pools' Swap events come from (the v4 PoolManager)
     address[] internal tokenList;
     address[] internal venueList;
     mapping(address => uint256) public followerCount;
@@ -70,6 +77,41 @@ contract AlonqReactive is AbstractReactive {
         uint192 amount;
         uint64 epoch;
     }
+
+    /// @notice A registered pool: its Stock Token, and whether that token is the pool's currency0.
+    struct Pool {
+        address token;
+        bool tokenIs0;
+    }
+
+    /// @notice One transaction's swaps of a token: how much the pools paid out (bought) and took in (sold).
+    struct TxSwaps {
+        bytes32 txHash;
+        uint128 bought;
+        uint128 sold;
+    }
+
+    /// @notice A leader's transfer waiting for its swap (a sell can settle before its swap is logged).
+    struct Pending {
+        bytes32 txHash;
+        address leader;
+        bool isBuy;
+        uint64 logIndex;
+        address counterparty;
+        uint96 blockNumber;
+        uint128 amount;
+        uint128 before; // the leader's recorded position before it
+    }
+
+    mapping(address source => mapping(bytes32 poolId => Pool)) public pools;
+    mapping(address token => TxSwaps) internal _swaps;
+    /// @dev Leaders' transfers of a token waiting for their swap, all from one transaction (the latest).
+    mapping(address token => Pending[]) internal _pending;
+    /// @dev Origin logs already applied (txHash, logIndex).
+    mapping(bytes32 => bool) internal _seen;
+    /// @dev How much of a transaction's swaps of a token, one side, has been reported as leaders' trades: later pieces
+    /// of a split delivery, and other leaders in the same transaction, share what the pools swapped, never past it.
+    mapping(bytes32 => uint256) internal _reported;
 
     /// @notice Bumped each time a leader gets a first follower (and is subscribed again).
     mapping(address leader => uint64) public epochOf;
@@ -100,12 +142,14 @@ contract AlonqReactive is AbstractReactive {
     event LeaderUnsubscribed(address indexed leader);
     event TokenSet(address indexed token, bool allowed);
     event VenueSet(address indexed venue, bool allowed);
+    event PoolSet(address indexed source, bytes32 indexed poolId, address indexed token, bool tokenIs0);
     event BatchSizeSet(uint256 batchSize);
     event Funded(address indexed from, uint256 amount, uint256 balance);
     event DebtCovered(uint256 amount, uint256 balance);
 
     error NotOwner();
     error InvalidBatch();
+    error InvalidPool();
 
     modifier onlyOwner() {
         if (msg.sender != OWNER) revert NotOwner();
@@ -153,6 +197,8 @@ contract AlonqReactive is AbstractReactive {
         uint256 t0 = log_.topic0;
         if (t0 == TRANSFER_TOPIC && log_.chainId == ORIGIN_CHAIN_ID && log_.contractAddress != EXECUTOR) {
             _onTransfer(log_);
+        } else if (t0 == SWAP_TOPIC && log_.chainId == ORIGIN_CHAIN_ID) {
+            _onSwap(log_);
         } else if (log_.contractAddress == EXECUTOR) {
             if (t0 == FOLLOWER_COUNT_TOPIC) {
                 _onFollowers(address(uint160(log_.topic1)), abi.decode(log_.data, (uint256)));
@@ -178,8 +224,9 @@ contract AlonqReactive is AbstractReactive {
         }
     }
 
-    /// @notice BUY, SELL or plain transfer, from the counterparty. Pure: exposed for tests and tools.
-    /// @return kind 1 = buy, 2 = sell, 3 = transfer, 0 = not about a followed leader.
+    /// @notice Which way a Stock Token transfer could be a trade for a followed leader, before the swap check.
+    /// @return kind 1 = into a leader (a buy, if the transaction swapped the token that way), 2 = out of a leader
+    /// (a sell, likewise), 3 = never a trade (leader to leader, a mint or a burn), 0 = not about a followed leader.
     function classify(address token, address from, address to)
         public
         view
@@ -188,10 +235,38 @@ contract AlonqReactive is AbstractReactive {
         if (!isToken[token]) return (0, address(0), address(0));
         bool toLeader = followerCount[to] > 0;
         bool fromLeader = followerCount[from] > 0;
-        if (toLeader && !fromLeader) return (isVenue[from] ? 1 : 3, to, from);
-        if (fromLeader && !toLeader) return (isVenue[to] ? 2 : 3, from, to);
-        if (toLeader && fromLeader) return (3, to, from); // leader to leader: a transfer
+        if (toLeader && fromLeader) return (3, to, from);
+        if (toLeader) return (from == address(0) ? 3 : 1, to, from);
+        if (fromLeader) return (to == address(0) ? 3 : 2, from, to);
         return (0, address(0), address(0));
+    }
+
+    /// @dev A registered pool's swap: record it for its transaction, then confirm a leader's transfer waiting for it.
+    function _onSwap(LogRecord calldata log_) internal {
+        Pool memory p = pools[log_.contractAddress][bytes32(log_.topic1)];
+        if (p.token == address(0)) return; // not a registered Stock Token pool
+        bytes32 txHash = bytes32(log_.txHash);
+        _settle(p.token, txHash);
+        (int128 a0, int128 a1) = abi.decode(log_.data, (int128, int128));
+        int128 d = p.tokenIs0 ? a0 : a1;
+        TxSwaps memory s = _swaps[p.token];
+        if (s.txHash != txHash) s = TxSwaps(txHash, 0, 0);
+        // casting is safe: the sign is checked first, and int128.min is not a real swap amount
+        // forge-lint: disable-next-line(unsafe-typecast)
+        if (d > 0) s.bought += uint128(d);
+        // forge-lint: disable-next-line(unsafe-typecast)
+        else if (d < 0) s.sold += uint128(-d);
+        _swaps[p.token] = s;
+
+        // Confirm every waiting transfer of this transaction that the swaps now prove; keep the rest waiting.
+        Pending[] memory waiting = _pending[p.token];
+        if (waiting.length == 0) return;
+        delete _pending[p.token];
+        for (uint256 i; i < waiting.length; i++) {
+            uint128 swapped = waiting[i].isBuy ? s.bought : s.sold;
+            if (swapped > 0) _confirm(waiting[i], p.token, swapped);
+            else _pending[p.token].push(waiting[i]);
+        }
     }
 
     function _onTransfer(LogRecord calldata log_) internal {
@@ -200,37 +275,83 @@ contract AlonqReactive is AbstractReactive {
         address to = address(uint160(log_.topic2));
         (uint8 kind, address leader, address counterparty) = classify(token, from, to);
         if (kind == 0) return;
+        // Each origin log applies once: a re-delivered log neither moves the position again nor trades again.
+        bytes32 logKey = keccak256(abi.encode(log_.txHash, log_.logIndex));
+        if (_seen[logKey]) return;
+        _seen[logKey] = true;
         uint256 amount = abi.decode(log_.data, (uint256));
+        bytes32 txHash = bytes32(log_.txHash);
+        _settle(token, txHash);
 
-        // The fraction a sell takes is fixed here, against the position just before it. Reading the
-        // leader's balance when the callback runs instead would count every later move (another sell, a
-        // buy-back, a wallet move) as part of this one, and batches that run at different times would
-        // disagree. Unknown (the record is short of the amount): 0, and the executor falls back.
-        uint256 fraction;
-        if (kind == 2) {
-            uint256 before = positionOf(from, token);
-            if (amount > 0 && before >= amount) fraction = amount * WAD / before;
-        }
+        uint256 before = positionOf(leader, token);
         if (followerCount[from] > 0) _move(from, token, amount, false);
         if (followerCount[to] > 0) _move(to, token, amount, true);
-
         if (kind == 3) {
-            emit TransferIgnored(leader, token, counterparty, amount, leader == to, bytes32(log_.txHash));
+            emit TransferIgnored(leader, token, counterparty, amount, leader == to, txHash);
             return;
         }
+
+        Pending memory w = Pending({
+            txHash: txHash,
+            leader: leader,
+            isBuy: kind == 1,
+            // casting is safe: log indexes and block numbers fit these widths
+            // forge-lint: disable-next-line(unsafe-typecast)
+            logIndex: uint64(log_.logIndex),
+            counterparty: counterparty,
+            // forge-lint: disable-next-line(unsafe-typecast)
+            blockNumber: uint96(log_.blockNumber),
+            amount: _u128(amount),
+            before: _u128(before)
+        });
+        TxSwaps memory s = _swaps[token];
+        uint128 swapped = s.txHash == txHash ? (w.isBuy ? s.bought : s.sold) : 0;
+        if (swapped > 0) _confirm(w, token, swapped);
+        else _pending[token].push(w); // its swap may still come in this transaction
+    }
+
+    /// @dev Transfers waiting on a transaction that has ended without their swap were not trades.
+    function _settle(address token, bytes32 txHash) internal {
+        Pending[] storage waiting = _pending[token];
+        if (waiting.length == 0 || waiting[0].txHash == txHash) return;
+        for (uint256 i; i < waiting.length; i++) {
+            Pending memory w = waiting[i];
+            emit TransferIgnored(w.leader, token, w.counterparty, w.amount, w.isBuy, w.txHash);
+        }
+        delete _pending[token];
+    }
+
+    /// @dev A leader's transfer with its swap. Everything reported for a (transaction, token, side), across every
+    /// transfer and every leader, stays within what the pools swapped in that transaction (a router's fee or refund
+    /// doesn't inflate it; a split delivery adds up). The fraction a sell takes is fixed here, against the position
+    /// just before it; unknown (the record is short): 0, and the executor falls back.
+    function _confirm(Pending memory w, address token, uint128 swapped) internal {
+        bytes32 key = keccak256(abi.encode(w.txHash, token, w.isBuy));
+        uint256 done = _reported[key];
+        if (done >= swapped) return; // all of what was swapped is already reported
+        uint256 amount = w.amount < swapped - done ? w.amount : swapped - done;
+        _reported[key] = done + amount;
+        uint256 fraction;
+        if (!w.isBuy && amount > 0 && w.before >= amount) fraction = amount * WAD / w.before;
         _trade(
             LeaderTrade({
                 tradeId: ++tradeId,
-                leader: leader,
+                leader: w.leader,
                 token: token,
-                isBuy: kind == 1,
+                isBuy: w.isBuy,
                 amount: amount,
-                originTx: bytes32(log_.txHash),
-                originBlock: log_.blockNumber,
+                originTx: w.txHash,
+                originBlock: w.blockNumber,
                 fraction: fraction,
-                originLogIndex: log_.logIndex
+                originLogIndex: w.logIndex
             })
         );
+    }
+
+    function _u128(uint256 x) internal pure returns (uint128) {
+        // casting to 'uint128' is safe because of the clamp
+        // forge-lint: disable-next-line(unsafe-typecast)
+        return x > type(uint128).max ? type(uint128).max : uint128(x);
     }
 
     /// @dev Apply one transfer to a leader's recorded position (never below zero).
@@ -341,6 +462,27 @@ contract AlonqReactive is AbstractReactive {
 
     function setVenue(address venue, bool allowed) external onlyOwner {
         _setVenue(venue, allowed);
+    }
+
+    /// @notice Register Stock Token pools whose Swap events prove a leader's trade, and subscribe to them. The source
+    /// must be a venue (the v4 PoolManager), the token an official Stock Token. Unregistered pools never count.
+    function setPools(
+        address source,
+        bytes32[] calldata ids,
+        address[] calldata tokens_,
+        bool[] calldata tokenIs0
+    ) external onlyOwner {
+        if (!isVenue[source] || ids.length != tokens_.length || ids.length != tokenIs0.length) revert InvalidPool();
+        for (uint256 i; i < ids.length; i++) {
+            if (!isToken[tokens_[i]]) revert InvalidPool();
+            if (pools[source][ids[i]].token == address(0)) {
+                SYSTEM.subscribe(
+                    ORIGIN_CHAIN_ID, source, SWAP_TOPIC, uint256(ids[i]), REACTIVE_IGNORE, REACTIVE_IGNORE
+                );
+            }
+            pools[source][ids[i]] = Pool(tokens_[i], tokenIs0[i]);
+            emit PoolSet(source, ids[i], tokens_[i], tokenIs0[i]);
+        }
     }
 
     function setBatchSize(uint256 batchSize_) external onlyOwner {

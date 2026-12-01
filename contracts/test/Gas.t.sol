@@ -60,13 +60,16 @@ contract GasTest is Fixture {
     }
 
     function test_gasReactWithFullFanOut() public {
-        _vaults(25); // three callbacks from one react()
+        _vaults(25); // seven callbacks from one react()
+        _newTx();
+        _react(_swapLog(address(nvda), 1e18)); // the trade's swap: the leader's transfer that follows is the buy
         // Measure react() itself: a system contract that accepts callbacks without storing them.
         vm.etch(SYSTEM, type(LightSystem).runtimeCode);
         vm.prank(SYSTEM);
         rc.react(_transferLog(address(nvda), poolManager, leader, 1e18));
         uint256 used = _lastGas();
-        emit log_named_uint("react(), 3 callbacks (system contract cost excluded)", used);
+        assertEq(rc.tradeId(), 1, "it was a trade");
+        emit log_named_uint("react(), the leader's buy, 7 callbacks (system contract cost excluded)", used);
         assertLt(used, 900_000, "under Reactive's react() gas cap");
     }
 }

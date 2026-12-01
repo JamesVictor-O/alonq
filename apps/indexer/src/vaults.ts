@@ -1,5 +1,5 @@
 import { ponder, type Context } from "ponder:registry";
-import { leaderTrade, leaderTransfer, saleState, vault, vaultActivity, vaultSaleAttempt, vaultToken } from "ponder:schema";
+import { executorHealth, leaderTrade, leaderTransfer, pendingBatch, saleState, vault, vaultActivity, vaultSaleAttempt, vaultToken } from "ponder:schema";
 import { and, eq } from "ponder";
 import type { Address } from "viem";
 import { Erc20MetaAbi } from "../abis/Alonq";
@@ -171,10 +171,34 @@ ponder.on("Executor:CopyFailed", async ({ event, context }) => {
 
 ponder.on("Executor:TradeProcessed", async ({ event, context }) => {
   // One event per batch of followers; the first carries the same trade.
+  const time = Number(event.block.timestamp);
   await context.db
     .insert(leaderTrade)
-    .values({ tradeId: event.args.tradeId, leader: event.args.leader, valueOrFraction: event.args.valueOrFraction, time: Number(event.block.timestamp) })
+    .values({ tradeId: event.args.tradeId, leader: event.args.leader, valueOrFraction: event.args.valueOrFraction, time })
     .onConflictDoNothing();
+  await context.db.insert(executorHealth).values({ id: "executor", lastTradeAt: time, duplicates: 0 }).onConflictDoUpdate({ lastTradeAt: time });
+  await context.db.delete(pendingBatch, { id: `${event.args.tradeId}-${event.args.cursor}` }); // that batch has run
+});
+
+// The executor asked for a trade's next batch: pending until a TradeProcessed with that cursor arrives.
+ponder.on("Executor:BatchPending", async ({ event, context }) => {
+  const a = event.args;
+  await context.db
+    .insert(pendingBatch)
+    .values({ id: `${a.tradeId}-${a.nextCursor}`, tradeId: a.tradeId, cursor: a.nextCursor, time: Number(event.block.timestamp) })
+    .onConflictDoNothing();
+});
+
+ponder.on("Executor:SweepProcessed", async ({ event, context }) => {
+  const time = Number(event.block.timestamp);
+  await context.db.insert(executorHealth).values({ id: "executor", lastSweepAt: time, duplicates: 0 }).onConflictDoUpdate({ lastSweepAt: time });
+});
+
+ponder.on("Executor:CopyAlreadyProcessed", async ({ context }) => {
+  await context.db
+    .insert(executorHealth)
+    .values({ id: "executor", duplicates: 1 })
+    .onConflictDoUpdate((row) => ({ duplicates: row.duplicates + 1 }));
 });
 
 ponder.on("Reactive:TransferIgnored", async ({ event, context }) => {

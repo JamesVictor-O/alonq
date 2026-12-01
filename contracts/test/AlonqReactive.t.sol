@@ -26,16 +26,16 @@ contract AlonqReactiveTest is Fixture {
     // ---------------------------------------------------------------------------- subscriptions
 
     function test_constructorSubscribesToTheExecutorAndCronOnly() public view {
-        assertEq(sys.subscriptions(), 5, "executor x4 + cron");
+        assertEq(sys.subscriptions(), 7, "executor x4 + cron + the fixture's two Stock Token pools");
         assertEq(rc.batchSize(), 4, "the verified copy callback size");
         assertEq(rc.MAX_BATCH(), 4, "and the most setBatchSize allows");
     }
 
     function test_firstFollowerSubscribesExactlyTwoAnyContractTransferFilters() public {
         _vaults(1);
-        assertEq(sys.subscriptions(), 7);
-        MockSystem.Sub memory sent = sys.subAt(5);
-        MockSystem.Sub memory received = sys.subAt(6);
+        assertEq(sys.subscriptions(), 9);
+        MockSystem.Sub memory sent = sys.subAt(7);
+        MockSystem.Sub memory received = sys.subAt(8);
         uint256 l = uint256(uint160(leader));
         assertEq(sent.emitter, address(0), "any contract");
         assertEq(sent.topic0, TRANSFER);
@@ -49,7 +49,7 @@ contract AlonqReactiveTest is Fixture {
 
     function test_moreFollowersDontSubscribeAgain_lastOneLeavingUnsubscribes() public {
         _vaults(3);
-        assertEq(sys.subscriptions(), 7);
+        assertEq(sys.subscriptions(), 9);
         // Everyone leaves: the third removal takes the count to zero.
         for (uint256 i; i < 3; i++) {
             (address owner,) = makeAddrAndKey(string.concat("follower", vm.toString(i)));
@@ -68,29 +68,31 @@ contract AlonqReactiveTest is Fixture {
 
     // ---------------------------------------------------------------------------- classification
 
-    function test_classifiesBuysSellsAndTransfers() public {
+    function test_classifiesCandidatesByDirection_theSwapDecides() public {
         _vaults(1);
         (uint8 k,,) = rc.classify(address(nvda), poolManager, leader);
-        assertEq(k, 1, "from the v4 PoolManager = buy");
-        (k,,) = rc.classify(address(nvda), universalRouter, leader);
-        assertEq(k, 1, "from the Universal Router = buy");
+        assertEq(k, 1, "into the leader: a buy if the transaction swapped it");
+        (k,,) = rc.classify(address(nvda), makeAddr("some router"), leader);
+        assertEq(k, 1, "whatever delivered it");
         (k,,) = rc.classify(address(nvda), leader, universalRouter);
-        assertEq(k, 2, "to the Universal Router = sell");
-        (k,,) = rc.classify(address(nvda), leader, rialto);
-        assertEq(k, 2, "to Rialto = sell");
+        assertEq(k, 2, "out of the leader: a sell if the transaction swapped it");
         (uint8 kind, address who, address counterparty) = rc.classify(address(nvda), stranger, leader);
-        assertEq(kind, 3, "from an unknown EOA = transfer");
+        assertEq(kind, 1);
         assertEq(who, leader);
         assertEq(counterparty, stranger);
+        (k,,) = rc.classify(address(nvda), address(0), leader);
+        assertEq(k, 3, "a mint is never a trade");
+        (k,,) = rc.classify(address(nvda), leader, address(0));
+        assertEq(k, 3, "nor a burn");
         (k,,) = rc.classify(address(weth), poolManager, leader);
         assertEq(k, 0, "not an allowlisted Stock Token");
         (k,,) = rc.classify(address(nvda), poolManager, stranger);
         assertEq(k, 0, "not a followed leader");
     }
 
-    function test_aBuyFromTheUniversalRouterRequestsACallbackWithOriginTxAndBlock() public {
+    function test_aRouterBuyRequestsACallbackWithOriginTxLogAndBlock() public {
         _vaults(3);
-        _react(_transferLog(address(nvda), universalRouter, leader, 5e18));
+        _leaderBuys(address(nvda), 5e18, universalRouter);
         assertEq(sys.callbacks(), 1);
         ISystemContract.CallbackConfiguration_V_1_0 memory c = sys.lastCallback();
         assertEq(c.recipient, address(executor));
@@ -100,7 +102,8 @@ contract AlonqReactiveTest is Fixture {
         assertEq(t.token, address(nvda));
         assertTrue(t.isBuy);
         assertEq(t.amount, 5e18);
-        assertEq(t.originTx, ORIGIN_TX);
+        assertEq(t.originTx, currentTx);
+        assertEq(t.originLogIndex, originLogs, "the leader's transfer");
         assertEq(t.originBlock, block.number);
         assertEq(t.tradeId, 1);
         assertEq(cursor, 0);
@@ -108,36 +111,45 @@ contract AlonqReactiveTest is Fixture {
         assertEq(planned, 4);
     }
 
-    function test_aSellToTheVenueIsASell() public {
+    function test_aSellWithItsSwapIsASell() public {
         _vaults(1);
-        _react(_transferLog(address(nvda), leader, poolManager, 2e18));
+        nvda.mint(leader, 2e18);
+        _leaderSells(address(nvda), 2e18);
         (LeaderTrade memory t,,,) = _decode(sys.lastCallback().payload);
         assertFalse(t.isBuy);
+        assertEq(t.amount, 2e18);
     }
 
     function test_aPlainTransferIsLoggedNotCopied() public {
         _vaults(1);
-        vm.expectEmit(address(rc));
-        emit AlonqReactive.TransferIgnored(leader, address(nvda), stranger, 1e18, true, ORIGIN_TX);
-        _react(_transferLog(address(nvda), stranger, leader, 1e18));
-        vm.expectEmit(address(rc));
-        emit AlonqReactive.TransferIgnored(leader, address(nvda), stranger, 1e18, false, ORIGIN_TX);
-        _react(_transferLog(address(nvda), leader, stranger, 1e18));
+        _newTx();
+        _react(_transferLog(address(nvda), stranger, leader, 1e18)); // a gift: no swap in its transaction
+        bytes32 gift = currentTx;
         assertEq(sys.callbacks(), 0);
-        assertEq(rc.tradeId(), 0);
+        // Its transaction ends without a swap: the next event for the token, in another transaction, settles it.
+        _newTx();
+        nvda.mint(leader, 1e18);
+        vm.expectEmit(address(rc));
+        emit AlonqReactive.TransferIgnored(leader, address(nvda), stranger, 1e18, true, gift);
+        _react(_swapLog(address(nvda), 1e18));
+        _react(_transferLog(address(nvda), poolManager, leader, 1e18));
+        assertEq(sys.callbacks(), 1, "only the real trade");
+        assertEq(rc.tradeId(), 1);
     }
 
     function test_aWethPaymentIsIgnored_onlyTheStockTokenLegCounts() public {
         _vaults(1);
-        // Paying with WETH: WETH leaves the leader (not an allowlisted token), NVDA arrives (the buy).
+        _newTx();
+        // Paying with WETH: WETH leaves the leader (not an allowlisted token), NVDA arrives with its swap.
         _react(_transferLog(address(weth), leader, poolManager, 1e18));
         assertEq(sys.callbacks(), 0, "the payment leg isn't a trade");
+        _react(_swapLog(address(nvda), 2e18));
         _react(_transferLog(address(nvda), poolManager, leader, 2e18));
         assertEq(sys.callbacks(), 1);
     }
 
     function test_noFollowersMeansNothingHappens() public {
-        _react(_transferLog(address(nvda), poolManager, leader, 1e18));
+        _leaderBuys(address(nvda), 1e18);
         assertEq(sys.callbacks(), 0);
     }
 
@@ -145,7 +157,7 @@ contract AlonqReactiveTest is Fixture {
 
     function test_twentyFiveFollowersFanOutToSevenParallelCallbacksSizedPerBatch() public {
         _vaults(25);
-        _react(_transferLog(address(nvda), poolManager, leader, 1e18));
+        _leaderBuys(address(nvda), 1e18);
         assertEq(sys.callbacks(), 7);
         for (uint256 b; b < 7; b++) {
             ISystemContract.CallbackConfiguration_V_1_0 memory c = sys.callbackAt(b);
@@ -165,7 +177,7 @@ contract AlonqReactiveTest is Fixture {
         l.topic1 = uint256(uint160(leader));
         l.data = abi.encode(uint256(200));
         _react(l);
-        _react(_transferLog(address(nvda), poolManager, leader, 1e18));
+        _leaderBuys(address(nvda), 1e18);
         assertEq(sys.callbacks(), rc.MAX_FANOUT());
 
         l.topic0 = uint256(keccak256("BatchPending(uint256,address,uint256)"));
@@ -175,7 +187,7 @@ contract AlonqReactiveTest is Fixture {
         _react(l);
         (LeaderTrade memory t, uint256 cursor,, uint256 planned) = _decode(sys.lastCallback().payload);
         assertEq(t.amount, 1e18);
-        assertEq(t.originTx, ORIGIN_TX);
+        assertEq(t.originTx, currentTx);
         assertEq(cursor, 32);
         assertEq(planned, 36);
     }

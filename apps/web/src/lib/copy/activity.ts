@@ -32,6 +32,7 @@ export const SKIP_REASONS = [
   "Halted",
   "MonitorStale",
   "MultiplierChange",
+  "DailyLimit",
 ] as const;
 export type SkipReason = (typeof SKIP_REASONS)[number];
 
@@ -149,6 +150,8 @@ export function skipReasonText(
       return "trading in this stock is halted: no new buys";
     case "MonitorStale":
       return "ALONQ's stock-safety check hasn't reported recently, so new buys wait";
+    case "DailyLimit":
+      return "your vault's daily copy limit was reached (it refills over 24 hours)";
     case "MultiplierChange":
       return "a share split or dividend adjustment is close, so the price can't be trusted yet";
         case "LeaderTradeSmall": {

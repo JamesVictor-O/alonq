@@ -16,7 +16,8 @@ Real Robinhood Chain traders for the app's Discover page, profiles and stock boa
   **Known gap:** `tx.from` is usually not the trader. In a November 2026 replay of 120 real stock swaps, no
   Stock Token moved to or from `tx.from` in 102. Contracts traded from their own balance, routers paid another
   wallet, and bundlers submitted for smart accounts. Another 17 were arbitrage loops where nobody's holdings
-  changed, and they're still recorded as trades. The planned fix is to take the trader as the wallet whose
+  changed, and they're still recorded as trades. The copy engine now identifies trades this way (and is checked on
+  real transactions in `contracts/test/TradeReplay.t.sol`). The planned fix here is to take the trader as the wallet whose
   Stock Token balance changes in the transaction, using the same rule as the copy engine. See
   [Trade identification](../../README.md#trade-identification) in the main README.
 - **New pools:** Stock Token pools created after the sync are recorded and listed at `/markets/health`; run
@@ -35,6 +36,7 @@ The web app's `IndexerSource` calls these; the bodies are the `TraderSource` typ
 | `GET /stocks/:symbol?period` | traders ranked by PnL on one stock |
 | `GET /search?q`, `GET /suggestions?count&minHistoryDays` | search and "Start here" |
 | `GET /markets/health` | data lag and untracked pools |
+| `GET /health/execution` | the copy engine's last trade and sweep callbacks, batches still pending, failed copies in 24 h, duplicates ignored, and how current the data is (`indexedThrough`) |
 | `/graphql` | the raw tables |
 
 ## Run

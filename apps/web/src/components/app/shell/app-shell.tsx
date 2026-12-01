@@ -9,6 +9,7 @@ import { appChains } from "@/config/chains";
 import { Sidebar } from "./sidebar";
 import { Topbar } from "./topbar";
 import { FundingBanner } from "./funding-banner";
+import { CopyingStoppedBanner } from "@/components/app/infra-health";
 import { PageMotion } from "@/components/transition/dashboard-motion";
 
 const target = appChains[0];
@@ -62,6 +63,7 @@ export function WalletGate({ children }: { children: ReactNode }) {
     <>
       {chainId !== target.id && <WrongNetwork />}
       <FundingBanner />
+      <CopyingStoppedBanner />
       {children}
     </>
   );

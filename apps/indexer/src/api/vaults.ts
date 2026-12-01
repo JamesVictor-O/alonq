@@ -1,5 +1,5 @@
 import { db } from "ponder:api";
-import { leaderTrade, leaderTransfer, vault, vaultActivity, vaultToken } from "ponder:schema";
+import { executorHealth, leaderTrade, leaderTransfer, pendingBatch, vault, vaultActivity, vaultToken } from "ponder:schema";
 import { and, desc, eq, gte, inArray } from "ponder";
 import { trade } from "ponder:schema";
 import { vaults as vaultsCfg } from "../../lib/vaults";
@@ -141,3 +141,31 @@ export async function lastLeaderTrade(leader: Hex): Promise<number | null> {
   const t = Math.max(copied[0]?.t ?? 0, swapped[0]?.t ?? 0);
   return t > 0 ? t : null;
 }
+
+/** The executor's recent callbacks, from its events: what the automation health view needs from the indexer. */
+export type ExecutionHealth = {
+  lastTradeAt: number | null;
+  lastSweepAt: number | null;
+  duplicates: number;
+  failedCopies24h: number;
+  /** Batches the executor asked for that haven't run, oldest first. */
+  pendingBatches: { tradeId: string; cursor: string; since: number }[];
+};
+
+export async function executionHealth(): Promise<ExecutionHealth> {
+  const since = Math.floor(Date.now() / 1000) - 86_400;
+  const [h] = await db.select().from(executorHealth).where(eq(executorHealth.id, "executor"));
+  const failed = await db
+    .select({ id: vaultActivity.id })
+    .from(vaultActivity)
+    .where(and(eq(vaultActivity.kind, "failed"), gte(vaultActivity.time, since)));
+  const pending = await db.select().from(pendingBatch).orderBy(pendingBatch.time).limit(20);
+  return {
+    lastTradeAt: h?.lastTradeAt ?? null,
+    lastSweepAt: h?.lastSweepAt ?? null,
+    duplicates: h?.duplicates ?? 0,
+    failedCopies24h: failed.length,
+    pendingBatches: pending.map((p) => ({ tradeId: p.tradeId.toString(), cursor: p.cursor.toString(), since: p.time })),
+  };
+}
+

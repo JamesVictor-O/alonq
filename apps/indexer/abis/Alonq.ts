@@ -121,6 +121,33 @@ export const ExecutorAbi = [
       { name: "revertData", type: "bytes", indexed: false },
     ],
   },
+  {
+    type: "event",
+    name: "BatchPending",
+    inputs: [
+      { name: "tradeId", type: "uint256", indexed: true },
+      { name: "leader", type: "address", indexed: true },
+      { name: "nextCursor", type: "uint256", indexed: false },
+    ],
+  },
+  {
+    type: "event",
+    name: "SweepProcessed",
+    inputs: [
+      { name: "cursor", type: "uint256", indexed: false },
+      { name: "checked", type: "uint256", indexed: false },
+      { name: "stopped", type: "uint256", indexed: false },
+    ],
+  },
+  {
+    type: "event",
+    name: "CopyAlreadyProcessed",
+    inputs: [
+      { name: "vault", type: "address", indexed: true },
+      { name: "tradeId", type: "uint256", indexed: true },
+      { name: "tradeKey", type: "bytes32", indexed: true },
+    ],
+  },
 ] as const;
 
 /** AlonqReactive, on Reactive Network: a leader's Stock Token moved without a venue on the other side. */

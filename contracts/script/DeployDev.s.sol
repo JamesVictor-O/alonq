@@ -69,6 +69,13 @@ contract DeployDev is DeployBase {
         c.seeds[1] = TokenRegistry.Seed(address(tsla), tslaFeed, 1 hours);
         c.venues = new address[](1);
         c.venues[0] = address(venue);
+        // The mock venue emits Uniswap v4's Swap for its trades; its two pools prove the leader's trades.
+        c.poolSource = address(venue);
+        c.poolIds = new bytes32[](2);
+        c.poolTokens = new address[](2);
+        c.poolTokenIs0 = new bool[](2);
+        (c.poolIds[0], c.poolIds[1]) = (venue.poolId(address(nvda)), venue.poolId(address(tsla)));
+        (c.poolTokens[0], c.poolTokens[1]) = (address(nvda), address(tsla));
         c.sequencerFeed = address(sequencer);
         c.maxHeldAge = 72 hours;
         c.feePerCopyUsd = 0; // testnet: free

@@ -18,8 +18,8 @@ import { IAggregatorV3 } from "../src/interfaces/IAggregatorV3.sol";
 /// broadcast while any is zero. Sources:
 ///   - Stock Token addresses: Robinhood Chain docs, "Token Contracts" (docs.robinhood.com/chain/contracts).
 ///   - Chainlink feeds: Chainlink's Robinhood tokenized equities page (config/robinhood-feeds.json).
-///   - Uniswap v4 PoolManager / Universal Router: docs.uniswap.org/contracts/v4/deployments.
-///   - Rialto settlement contract: Rialto's documentation.
+///   - Uniswap v4 PoolManager: docs.uniswap.org/contracts/v4/deployments.
+///   - Stock Token pools: config/robinhood-pools.json (`pnpm stock-pools`, from the indexer's market sync).
 ///   - Callback proxy: dev.reactive.network (Robinhood Chain destination).
 /// Env: PRIVATE_KEY, MONITOR (required, non-zero: the stock-safety monitor's key), FEE_RECIPIENT (optional),
 /// EXECUTOR_FUNDING, REACTIVE_FUNDING, CRON_TOPIC.
@@ -30,12 +30,6 @@ contract DeployRobinhood is DeployBase {
     // From the Reactive docs (Robinhood Chain callback proxy); re-check before deploying.
     address internal constant CALLBACK_PROXY = 0x476F44b11F5C942c58f4c8E3d0300E5710743585;
 
-    // Uniswap v4 deployments page, Robinhood Chain (4663); verified onchain (code present, same PoolManager).
-    // Leaders may route through either version, so both are venues.
-    address internal constant UNIVERSAL_ROUTER = 0x8876789976dEcBfCbBbe364623C63652db8C0904;
-    address internal constant UNIVERSAL_ROUTER_2_1_2 = 0x204FAca1764B154221e35c0d20aBb3c525710498;
-    // TODO(mainnet): Rialto's settlement contract (Rialto docs).
-    address internal constant RIALTO = address(0);
     /// @notice No L2 Sequencer Uptime Feed for Robinhood Chain on Chainlink's list yet (checked 2026-11-25: it covers
     /// Arbitrum One, Base, Celo, Mantle, MegaETH, Metis, OP, Scroll, Soneium, X Layer and zkSync). address(0) makes
     /// AlonqConfig skip the check; prices are still bounded by each feed's age. When Chainlink publishes one,
@@ -79,9 +73,12 @@ contract DeployRobinhood is DeployBase {
         c.usdg = USDG;
         c.adapter = address(adapter);
         c.seeds = seeds;
-        c.venues = new address[](RIALTO == address(0) ? 3 : 4);
-        (c.venues[0], c.venues[1], c.venues[2]) = (POOL_MANAGER, UNIVERSAL_ROUTER, UNIVERSAL_ROUTER_2_1_2);
-        if (RIALTO != address(0)) c.venues[3] = RIALTO;
+        // Trades are proved by Uniswap v4 Swap events, which only the PoolManager emits: it is the one venue. Routers
+        // (Universal Router or others) need no listing: the leader's transfer plus the pool's swap identifies them.
+        c.venues = new address[](1);
+        c.venues[0] = POOL_MANAGER;
+        c.poolSource = POOL_MANAGER;
+        (c.poolIds, c.poolTokens, c.poolTokenIs0) = _pools(seeds);
         c.sequencerFeed = SEQUENCER_FEED;
         c.maxHeldAge = 72 hours;
         c.monitor = monitor;
@@ -157,6 +154,43 @@ contract DeployRobinhood is DeployBase {
         int256 b = vm.parseJsonInt(r, ".buyBps");
         int256 s = vm.parseJsonInt(r, ".sellBps");
         return b <= max && b >= -max && s <= max && s >= -max;
+    }
+
+    /// @dev One config entry of config/robinhood-pools.json (`pnpm stock-pools`); fields in alphabetical order.
+    struct PoolEntry {
+        bytes32 id;
+        string symbol;
+        address token;
+        bool tokenIs0;
+    }
+
+    /// @dev Every v4 pool of the listed tokens: whichever pool a leader trades, the swap proves it.
+    function _pools(TokenRegistry.Seed[] memory seeds)
+        internal
+        view
+        returns (bytes32[] memory ids, address[] memory toks, bool[] memory is0)
+    {
+        PoolEntry[] memory all = abi.decode(
+            vm.parseJson(vm.readFile("./config/robinhood-pools.json"), ".pools"), (PoolEntry[])
+        );
+        uint256 n;
+        for (uint256 i; i < all.length; i++) {
+            if (_listed(seeds, all[i].token)) n++;
+        }
+        (ids, toks, is0) = (new bytes32[](n), new address[](n), new bool[](n));
+        uint256 j;
+        for (uint256 i; i < all.length; i++) {
+            if (!_listed(seeds, all[i].token)) continue;
+            (ids[j], toks[j], is0[j]) = (all[i].id, all[i].token, all[i].tokenIs0);
+            j++;
+        }
+    }
+
+    function _listed(TokenRegistry.Seed[] memory seeds, address token) internal pure returns (bool) {
+        for (uint256 i; i < seeds.length; i++) {
+            if (seeds[i].token == token) return true;
+        }
+        return false;
     }
 
     function _routes(string memory symbol) internal view returns (bytes memory, bytes memory) {

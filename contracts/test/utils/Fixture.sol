@@ -66,6 +66,11 @@ abstract contract Fixture is Test {
     address internal stranger = makeAddr("stranger");
     uint256 internal delivered; // callbacks already relayed
     uint256 internal originLogs; // origin logs made so far: each gets its own log index
+    /// @dev The origin transaction the next logs belong to. Each leader trade starts its own (`_newTx`).
+    bytes32 internal currentTx = ORIGIN_TX;
+    uint256 internal txCount;
+    uint256 internal constant SWAP =
+        uint256(keccak256("Swap(bytes32,address,int128,int128,uint160,uint128,int24,uint24)"));
     bytes32 internal constant ORIGIN_TX = keccak256("leader tx");
 
     function setUp() public virtual {
@@ -115,6 +120,13 @@ abstract contract Fixture is Test {
         );
         assertEq(address(rc), predicted, "reactive address prediction");
         executor.setFactory(address(factory));
+        // The leaders' venue's Stock Token pools: their Swap events prove a transfer is a trade.
+        bytes32[] memory ids = new bytes32[](2);
+        address[] memory poolTokens = new address[](2);
+        bool[] memory tokenIs0 = new bool[](2);
+        (ids[0], ids[1]) = (_poolId(address(nvda)), _poolId(address(tsla)));
+        (poolTokens[0], poolTokens[1]) = (address(nvda), address(tsla));
+        rc.setPools(poolManager, ids, poolTokens, tokenIs0);
         vm.deal(address(executor), 1 ether);
 
         vm.prank(leader);
@@ -189,9 +201,36 @@ abstract contract Fixture is Test {
         l.topic1 = uint256(uint160(from));
         l.topic2 = uint256(uint160(to));
         l.data = abi.encode(amount);
-        l.txHash = uint256(ORIGIN_TX);
+        l.txHash = uint256(currentTx);
         l.blockNumber = block.number;
-        l.logIndex = ++originLogs; // every log is its own trade, as on a real chain
+        l.logIndex = ++originLogs; // every log has its own index, as on a real chain
+    }
+
+    /// @dev The pool id the fixture registers for `token` (MockVenue.poolId uses the same).
+    function _poolId(address token) internal pure returns (bytes32) {
+        return keccak256(abi.encode(token));
+    }
+
+    /// @dev A Uniswap v4 Swap in `token`'s pool, in the current transaction. `tokenDelta`: the swapper's delta of
+    /// the Stock Token (positive: bought from the pool, negative: sold into it). The token is the pool's currency1.
+    function _swapLog(address token, int256 tokenDelta) internal returns (IReactive.LogRecord memory l) {
+        l.chainId = ORIGIN;
+        l.contractAddress = poolManager;
+        l.topic0 = SWAP;
+        l.topic1 = uint256(_poolId(token));
+        l.topic2 = uint256(uint160(universalRouter));
+        // forge-lint: disable-next-line(unsafe-typecast)
+        l.data = abi.encode(
+            int128(-tokenDelta / 1e12), int128(tokenDelta), uint160(1), uint128(1), int24(0), uint24(100)
+        );
+        l.txHash = uint256(currentTx);
+        l.blockNumber = block.number;
+        l.logIndex = ++originLogs;
+    }
+
+    /// @dev Start a new origin transaction.
+    function _newTx() internal {
+        currentTx = keccak256(abi.encode(ORIGIN_TX, ++txCount));
     }
 
     function _react(IReactive.LogRecord memory l) internal {
@@ -200,8 +239,12 @@ abstract contract Fixture is Test {
     }
 
     /// @dev The leader buys `amount` of `token` from `venue` (balances move, and Reactive sees it).
+    /// The pool's Swap comes first, then the tokens reach the leader (the order measured on Robinhood Chain).
     function _leaderBuys(address token, uint256 amount, address venue) internal {
+        _newTx();
         MockERC20(token).mint(leader, amount);
+        // forge-lint: disable-next-line(unsafe-typecast)
+        _react(_swapLog(token, int256(amount)));
         _react(_transferLog(token, venue, leader, amount));
     }
 
@@ -210,10 +253,14 @@ abstract contract Fixture is Test {
     }
 
     /// @dev The leader sells `amount` of `token` to `venue`.
+    /// The leader's tokens leave first, then the pool's Swap (the other order the copy engine pairs).
     function _leaderSells(address token, uint256 amount, address venue) internal {
+        _newTx();
         vm.prank(leader);
         assertTrue(IERC20(token).transfer(venue, amount));
         _react(_transferLog(token, leader, venue, amount));
+        // forge-lint: disable-next-line(unsafe-typecast)
+        _react(_swapLog(token, -int256(amount)));
     }
 
     function _leaderSells(address token, uint256 amount) internal {

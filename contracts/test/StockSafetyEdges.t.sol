@@ -22,6 +22,19 @@ contract DeployRobinhoodHarness is DeployRobinhood {
     function monitorKey() external view returns (address) {
         return _monitorKey();
     }
+
+    function listedPools()
+        external
+        returns (
+            TokenRegistry.Seed[] memory seeds,
+            bytes32[] memory ids,
+            address[] memory toks,
+            bool[] memory is0
+        )
+    {
+        seeds = _seeds();
+        (ids, toks, is0) = _pools(seeds);
+    }
 }
 
 /// @notice Regression tests from the stock-safety security review: multiplier timing, every vault sale path
@@ -353,6 +366,28 @@ contract StockSafetyEdgesTest is Fixture {
     }
 
     // ========================================================================== mainnet deploy (L7)
+
+    function test_theMainnetDeployRegistersEveryPoolOfEachListedToken_andNoOthers() public {
+        DeployRobinhoodHarness h = new DeployRobinhoodHarness();
+        (TokenRegistry.Seed[] memory seeds, bytes32[] memory ids, address[] memory toks,) = h.listedPools();
+        assertGt(seeds.length, 0);
+        assertGe(ids.length, seeds.length, "at least one pool per listed token");
+        for (uint256 i; i < toks.length; i++) {
+            bool listed;
+            for (uint256 j; j < seeds.length; j++) {
+                if (seeds[j].token == toks[i]) listed = true;
+            }
+            assertTrue(listed, "only listed tokens' pools");
+            assertTrue(ids[i] != bytes32(0));
+        }
+        for (uint256 j; j < seeds.length; j++) {
+            bool has;
+            for (uint256 i; i < toks.length; i++) {
+                if (toks[i] == seeds[j].token) has = true;
+            }
+            assertTrue(has, "every listed token has its pools");
+        }
+    }
 
     function test_theMainnetDeployRefusesAZeroMonitor() public {
         DeployRobinhoodHarness h = new DeployRobinhoodHarness();

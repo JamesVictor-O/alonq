@@ -85,6 +85,9 @@ contract CopyGasTest is Fixture {
         r.maxPerStockBps = 10_000;
         r.stopLossFloorUsd = floor ? 1e6 : 0;
         vault = _newVault(name, 100_000e6, r);
+        // These tests build large positions fast to measure gas, not the rolling limits (test/CopyLimits.t.sol).
+        vm.prank(makeAddr(name));
+        vault.setLimits(type(uint128).max, 1_000_000);
         for (uint256 i; i < held; i++) {
             LeaderTrade memory t = _trade(address(toks[i]), true, 1e18, i + 1);
             vm.prank(address(executor));

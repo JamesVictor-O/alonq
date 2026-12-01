@@ -93,7 +93,7 @@ group("activity", () => {
 
 group("stock safety and vault sales", () => {
   it("names the Trade Guard's new reasons, in the contract's order", () => {
-    expect(SKIP_REASONS.slice(17)).toEqual(["TokenPaused", "ClosingOnly", "Halted", "MonitorStale", "MultiplierChange"]);
+    expect(SKIP_REASONS.slice(17)).toEqual(["TokenPaused", "ClosingOnly", "Halted", "MonitorStale", "MultiplierChange", "DailyLimit"]);
     const skip = (name: (typeof SKIP_REASONS)[number]) => describe({ ...base, kind: "skipped", reason: SKIP_REASONS.indexOf(name) }).result;
     expect(skip("ClosingOnly")).toBe("Skipped: this stock is closing-only: no new buys");
     expect(skip("Halted")).toBe("Skipped: trading in this stock is halted: no new buys");

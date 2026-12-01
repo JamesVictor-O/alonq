@@ -209,12 +209,41 @@ export const erc20Abi = [
   { type: "function", name: "balanceOfUI", stateMutability: "view", inputs: [{ name: "a", type: "address" }], outputs: [{ type: "uint256" }] },
   { type: "function", name: "balanceOf", stateMutability: "view", inputs: [{ name: "a", type: "address" }], outputs: [{ type: "uint256" }] },
   { type: "function", name: "symbol", stateMutability: "view", inputs: [], outputs: [{ type: "string" }] },
+  {
+    type: "function",
+    name: "allowance",
+    stateMutability: "view",
+    inputs: [{ name: "o", type: "address" }, { name: "s", type: "address" }],
+    outputs: [{ type: "uint256" }],
+  },
+  {
+    type: "function",
+    name: "approve",
+    stateMutability: "nonpayable",
+    inputs: [{ name: "s", type: "address" }, { name: "v", type: "uint256" }],
+    outputs: [{ type: "bool" }],
+  },
+] as const;
+
+/** DEV ONLY: contracts/src/dev/MockVenue.sol, the testnet's fixed-price stand-in for a pool. */
+export const mockVenueAbi = [
+  { type: "function", name: "price", stateMutability: "view", inputs: [{ name: "token", type: "address" }], outputs: [{ type: "uint256" }] },
+  { type: "function", name: "buy", stateMutability: "nonpayable", inputs: [{ name: "token", type: "address" }, { name: "usdgIn", type: "uint256" }], outputs: [{ type: "uint256" }] },
+  { type: "function", name: "sell", stateMutability: "nonpayable", inputs: [{ name: "token", type: "address" }, { name: "tokensIn", type: "uint256" }], outputs: [{ type: "uint256" }] },
 ] as const;
 
 export const executorAbi = [
   { type: "function", name: "DEPLOYER", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
   { type: "function", name: "funding", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }, { type: "uint256" }] },
   { type: "function", name: "leaderOf", stateMutability: "view", inputs: [{ name: "vault", type: "address" }], outputs: [{ type: "address" }] },
+  { type: "function", name: "followerCount", stateMutability: "view", inputs: [{ name: "leader", type: "address" }], outputs: [{ type: "uint256" }] },
+  {
+    type: "function",
+    name: "followersOf",
+    stateMutability: "view",
+    inputs: [{ name: "leader", type: "address" }, { name: "from", type: "uint256" }, { name: "to", type: "uint256" }],
+    outputs: [{ type: "address[]" }],
+  },
 ] as const;
 
 export const eligibilityAbi = [

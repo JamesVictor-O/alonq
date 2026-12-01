@@ -6,7 +6,7 @@
 
 <p align="center">
   Follow a trader on Robinhood Chain from a vault you own.<br>
-  Reactive Network sees their Stock Token trades and your vault copies them in about a second,<br>
+  Reactive Network sees their Stock Token trades and your vault copies them within seconds,<br>
   checked against the real stock price. No keys handed over. No server in the money path.
 </p>
 
@@ -79,7 +79,7 @@ ALONQ gives each follower a **personal vault** and turns copy trading into an **
 
 1. **The leader trades normally.** They swap USDG for NVDA on Uniswap from their own wallet. Nothing changes for them.
 2. **Reactive notices.** The NVDA token emits `Transfer(PoolManager → leader)`. `AlonqReactive` is subscribed to every Stock Token `Transfer` into or out of a followed leader's wallet and runs `react()`.
-3. **It classifies.** Only official Stock Tokens count, and only when the other side of the transfer is a known trading venue (the Uniswap v4 PoolManager or a Universal Router). Tokens arriving from a venue are a buy; tokens sent to one are a sell. Anything else, such as a gift or a wallet move, is logged as `TransferIgnored` and never copied. Every transfer, trade or not, also updates the contract's record of the leader's position, so a sell's size (the share of the position sold) is fixed here, at detection. This rule has known gaps, measured on real Robinhood Chain data; see [Trade identification](#trade-identification).
+3. **It checks it was a trade.** Only official Stock Tokens count, and only when the same transaction swapped that token, in the same direction, in one of its Uniswap v4 pools: `AlonqReactive` also watches those pools' `Swap` events. Tokens in with a buy swap is a buy; out with a sell swap is a sell, sized at most at what the pool swapped. Anything else, such as a gift, a wallet move or a liquidity change, is logged as `TransferIgnored` and never copied. Every transfer, trade or not, also updates the contract's record of the leader's position, so a sell's size (the share of the position sold) is fixed here, at detection. See [Trade identification](#trade-identification).
 4. **It calls back.** Reactive delivers a callback to `AlonqExecutor` on Robinhood Chain through the official callback proxy.
 5. **Each vault decides for itself.** The executor walks the leader's followers. Each `AlonqVault` sizes the copy, checks its owner's rules and swaps with a minimum output set from the Chainlink price.
 6. **Everything is explained.** The vault emits `CopyExecuted` or `CopySkipped(reason)`. The app shows *"Copied · Bought NVDA · 1.2s after leader"* or *"Skipped · pool 1.6% above the NVDA price, your limit is 1%."*
@@ -153,12 +153,70 @@ Reactive isn't an add-on here. It *is* the copy engine.
 | Feature | Where | Purpose |
 |---|---|---|
 | **Filtered event subscriptions** | `AlonqReactive._onFollowers()` | When a leader gets their first follower (`FollowerCountChanged` from the executor), exactly two subscriptions: `Transfer` from any contract with `topic1 = leader` (sent) and with `topic2 = leader` (received). Both are removed when the last follower leaves. |
-| **`react()` logic** | `AlonqReactive.react()` | Official-token filter, buy / sell / plain-transfer classification by venue, `TransferIgnored` for non-trades, a running record of each leader's position (seeded by the executor's `LeaderPosition` snapshot) that fixes each sell's fraction at detection, trade IDs, parallel fan-out. |
+| **`react()` logic** | `AlonqReactive.react()` | Official-token filter, trades proved by a same-transaction v4 `Swap` in a registered pool (in either order, sized at most at what the pool swapped), `TransferIgnored` for non-trades, each origin log applied once, a running record of each leader's position (seeded by the executor's `LeaderPosition` snapshot) that fixes each sell's fraction at detection, trade IDs, parallel fan-out. |
 | **Cross-chain callbacks** | `requestCallbackV_1_0` → `AlonqExecutor.onLeaderTrade()` | Executes the copy on Robinhood Chain. |
 | **Callback authentication** | `AbstractCallback` (`onlyServiceProvider`, `onlyCallbackSender`) | Only the Robinhood callback proxy, carrying the ALONQ reactive contract's address, can trigger copies. |
 | **Self-continuation** | `BatchPending` event → new callback | When a leader has more followers than fit in one callback, the executor emits an event Reactive listens to, and the next batch fires automatically. |
 | **Cron** | Cron subscription set at deployment | Stop-loss sweeps, and retries of sells a vault still owes, even when no leader trades. |
-| **Omni speed** | ~1s blocks, instant finality | Copies land about a second after the leader. |
+| **Omni speed** | ~1s blocks, instant finality | Detection and the callback request happen in seconds. On the testnet (Lasna to Base Sepolia), copies landed 3–12 blocks (6–24 s) after the leader ([proof](#proof-of-execution)). Robinhood mainnet isn't measured yet. |
+
+<a id="reactive-walkthrough"></a>
+
+### How ALONQ uses Reactive, step by step
+
+Each step names the code that does it and where to see it happen onchain ([Deployments](#deployments), [Proof of execution](#proof-of-execution)).
+
+**1. Deploy: the reactive contract subscribes to the executor.**
+- [`AlonqReactive`'s constructor](contracts/src/AlonqReactive.sol#L178-L185) calls `SYSTEM.subscribe` on the system contract (`0x…8888`). It subscribes to four `AlonqExecutor` events on the destination chain: `FollowerCountChanged`, `LeaderPosition`, `BatchPending` and `SweepPending`.
+- Optionally, it also subscribes to a Reactive cron topic.
+- From then on, executor events come back to the reactive contract as `react()` calls. No server relays them.
+- See the [subscriptions tab](https://lasna.reactscan.net/address/0x51dc09F54B39cb69AD2F5a660d9819E7FCc2c8fd?screen=subscriptions).
+
+**2. A follower joins: subscriptions are added at runtime.**
+- Creating a vault ([`AlonqVaultFactory`](contracts/src/AlonqVaultFactory.sol)) registers it with the executor, which emits `FollowerCountChanged(leader, count)` ([`AlonqExecutor.sol#L167`](contracts/src/AlonqExecutor.sol#L167)).
+- `react()` routes that event to [`_onFollowers`](contracts/src/AlonqReactive.sol#L423). On the leader's first follower, [`_subLeader`](contracts/src/AlonqReactive.sol#L438) adds two filtered subscriptions: `Transfer` from any contract with `topic1 = leader` (tokens out) and with `topic2 = leader` (tokens in).
+- When the last follower leaves, it removes exactly those two.
+- So the network only delivers logs about followed leaders, and nobody polls.
+
+**3. The leader trades: `react()` decides.** [`react()`](contracts/src/AlonqReactive.sol#L196) runs in Reactive's ReactVM for each matching log:
+- It checks the token against the official list.
+- It checks that the same transaction contains a same-direction `Swap` in a registered pool ([`_onTransfer`](contracts/src/AlonqReactive.sol#L272), [`_onSwap`](contracts/src/AlonqReactive.sol#L245)). [`setPools`](contracts/src/AlonqReactive.sol#L469) adds one subscription per pool.
+- It caps the amount at what the pools swapped ([`_confirm`](contracts/src/AlonqReactive.sol#L328)) and applies each origin log once.
+- It fixes a sell's fraction from its own record of the leader's position.
+- It gives the trade an id ([`_trade`](contracts/src/AlonqReactive.sol#L381)).
+
+Transfers that aren't trades emit `TransferIgnored` instead. Every run shows under [reactive executions](https://lasna.reactscan.net/address/0x51dc09F54B39cb69AD2F5a660d9819E7FCc2c8fd?screen=reactive_executions).
+
+**4. Fan-out: parallel cross-chain callbacks.** `_trade` splits the leader's followers into batches of 4 and requests up to 8 callbacks at once (`MAX_FANOUT`), each through [`_callback`](contracts/src/AlonqReactive.sol#L404) → `SYSTEM.requestCallbackV_1_0({chainId, recipient: executor, gasLimit, payload})`. The gas limit is sized for the vaults that batch reaches (`callbackGas`, from [`AlonqGas`](contracts/src/libraries/AlonqGas.sol)). See the [callbacks tab](https://lasna.reactscan.net/address/0x51dc09F54B39cb69AD2F5a660d9819E7FCc2c8fd?screen=callbacks).
+
+**5. Delivery: authenticated on the destination.**
+- Reactive's signer sends the callback to the callback proxy (`0x476F…3585`), which calls [`AlonqExecutor.onLeaderTrade`](contracts/src/AlonqExecutor.sol#L198).
+- That function has two guards from Reactive's library:
+  - `onlyServiceProvider`: the caller is the callback proxy.
+  - `onlyCallbackSender(rc)`: the reactive contract that requested the callback is ALONQ's. Reactive overwrites the first argument with the requester's address, so a forged payload can't claim to be ALONQ.
+- Anything else reverts ([`AbstractCallback`](contracts/lib/reactive-lib-omni/src/base/AbstractCallback.sol)).
+- In the proof table, every callback transaction is `from` Reactive's signer and `to` the proxy.
+
+**6. Execution: each vault decides for itself.**
+- The executor walks its batch of followers.
+- Each vault gets a fixed gas budget inside `try/catch`, so one failure can't block the others.
+- Each copy is recorded once per vault, keyed by the leader's transaction and log index.
+- The vault applies its owner's rules and either swaps (`Copied`) or logs why it didn't (`Skipped(reason)`).
+- The executor ends with `TradeProcessed`, which references the leader's transaction.
+
+**7. Self-continuation: more followers than one round fits.** If followers remain after the planned batches, the executor emits `BatchPending(tradeId, leader, nextCursor)` ([`#L218`](contracts/src/AlonqExecutor.sol#L218)). The reactive contract is subscribed to that event (step 1), so it requests the next callback. The trade keeps going through followers with no server involved. If a continuation is lost, the operator can call [`requestBatch`](contracts/src/AlonqExecutor.sol#L254), which never copies anyone twice.
+
+**8. Cron: work that happens when nobody trades.**
+- A cron tick reaches `react()` and requests [`onCronSweep`](contracts/src/AlonqExecutor.sol#L222).
+- The sweep checks every vault's stop-loss and retries sells a vault still owes, 4 vaults per callback.
+- It continues through `SweepPending` the same way as step 7.
+
+**9. Funding: what keeps it running.**
+- The reactive contract pays for `react()` in REACT, and the executor pays for callbacks on the destination chain.
+- Any debt stops execution.
+- Both expose `funding()` and `coverDebt()`, and the app's [health view](apps/web/src/lib/infra-health.ts) reads them, along with the indexer's pending batches and failed copies.
+
+**What stays out of Reactive's hands.** A callback can only call `onLeaderTrade` and `onCronSweep`, and those can only call vault functions bounded by the owner's rules and rolling limits. Nothing can name a recipient or withdraw. [If the callback path is compromised](#if-the-callback-path-is-compromised) gives the worst case.
 
 ---
 
@@ -173,7 +231,7 @@ flowchart LR
     EX2["AlonqExecutor<br/>BatchPending"]
   end
   subgraph RN["Reactive Network · 1597"]
-    R["AlonqReactive<br/>react(): token · venue · tradeId"]
+    R["AlonqReactive<br/>react(): token · swap proof · tradeId"]
   end
   subgraph RH2["Robinhood Chain · 4663 (destination)"]
     P["Callback proxy<br/>0x476F…3585"] --> EX["AlonqExecutor<br/>auth · batch"]
@@ -204,7 +262,7 @@ sequenceDiagram
   Leader->>Pool: swap USDG → NVDA
   Pool->>Token: Transfer(PoolManager → leader)
   Token-->>RC: subscribed log delivered
-  RC->>RC: official token? venue on the other side?
+  RC->>RC: official token? same-direction Swap in this transaction?
   RC->>Proxy: requestCallbackV_1_0(onLeaderTrade)
   Proxy->>Exec: onLeaderTrade(rc, leader, NVDA, buy, amount, id, cursor)
   Exec->>Vault: copyBuy(NVDA, notional, id)
@@ -222,7 +280,7 @@ sequenceDiagram
 | Decision | Why |
 |---|---|
 | **Identify the leader from Stock Token `Transfer` events, not from `Swap` or `tx.from`** | A v4 `Swap` names the router as its `sender`, and `tx.from` is often a bot operator, a bundler or a relayer (measured below). The wallet whose tokens move is the trader. |
-| **Count only transfers to or from known venues (today)** | Stops gifts and wallet-to-wallet moves from looking like trades. On its own it isn't enough: a transfer doesn't prove a swap happened, and unknown routers are missed. The planned fix is to require a matching `Swap` in the same transaction; see [Trade identification](#trade-identification). |
+| **A swap proves a trade, not the counterparty** | A transfer alone doesn't prove a swap happened, and routers vary. Requiring a same-direction `Swap` in a registered pool of the token, in the same transaction, stops gifts, wallet moves and liquidity changes from looking like trades, and lets any router through; see [Trade identification](#trade-identification). |
 | **Size copies from the Chainlink price, not the leader's fill** | A buy's notional is the tokens the leader received times the feed price. A leader can't inflate the copy by filling at a bad price in a thin pool, and the venue's fill price is never trusted. |
 | **One vault per follower, not a pooled vault** | Custody stays with the user, and every rule is per person. |
 | **Price band on the executed swap (`minOut`), not on a quote** | The protection is enforced by the swap itself, so it can't be bypassed between quote and execution. |
@@ -233,51 +291,47 @@ sequenceDiagram
 
 ### Trade identification
 
-A Stock Token `Transfer` can be a swap, a liquidity deposit or withdrawal, a payment to a router, a gift, or one leg of someone else's arbitrage. Copying is only safe if ALONQ can tell these apart for every supported swap path. This section states what the system does today, what we measured, and the planned fix.
+A Stock Token `Transfer` can be a swap, a liquidity deposit or withdrawal, a payment to a router, a gift, or one leg of someone else's arbitrage. The copy engine copies only what it can prove was a swap, and skips everything else.
 
-**What runs today**
-
-| Question | Copy engine (`AlonqReactive`) | Trader stats and rankings (indexer) |
-|---|---|---|
-| Who is the leader? | The followed wallet on one side of a Stock Token `Transfer` | `tx.from` of the transaction containing a v4 `Swap` |
-| Which token? | The `Transfer`'s contract, if it's on the official list | The stock side of the swapped pool |
-| Is it a trade? | The other side is an allowlisted venue: the v4 PoolManager or one of the two Universal Routers | A `Swap` in a tracked stock pool |
-| How much? | The amount in that single `Transfer` | The pool's swap amounts |
-| How are repeats avoided? | A trade ID per `react()`. The executor doesn't check whether an origin log was already copied | One row per `Swap` log (tx hash + log index) |
-
-The supported paths today are all Uniswap v4: direct USDG pools, and USDG → ETH → stock through the PoolManager, traded through the Universal Router. For these paths v4 settles each currency once per transaction: `Transfer(leader → PoolManager)` to pay and `Transfer(PoolManager → leader)` to receive, so the rule above identifies them correctly. Uniswap v3 isn't supported: no v3 pool is configured as a venue, so v3 trades are not copied.
-
-**What we measured** (November 2026, replaying real Robinhood Chain transactions through both rules)
-
-| Finding | Evidence | Effect |
-|---|---|---|
-| Liquidity changes look like trades | Every v4 liquidity add or remove checked in stock pools (12 sampled from 30 days) moves tokens to or from the PoolManager, exactly like a swap | If a followed leader adds liquidity, vaults copy it as a sell; a withdrawal is copied as a buy |
-| Most swaps don't use the two listed routers | About 1,500 stock-pool swaps in 6 hours (of 142,000 swaps on the chain). Only 14% came through the two Universal Routers. One other router accounted for 4 of the 7 sampled trades the rule missed | A leader trading through another router isn't copied |
-| `tx.from` is usually not the trader | In 102 of 120 sampled stock swaps, no Stock Token moved to or from `tx.from`. Contracts traded from their own balance (77), routers paid another wallet (9), a smart account went through ERC-4337 (1) | Rankings credit bot operators, relayers and bundlers instead of the wallet that holds the stock |
-| Some swaps aren't anyone's trade | In 17 of the 120, the stock never left the venues: arbitrage loops through a stock pool | They inflate trade counts in the rankings |
-| A transfer amount isn't always the trade | A router can pull tokens and refund part of them in the same transaction | Counting the first transfer over-sizes the copy |
-| Repeats are blocked per vault, not per detection | The executor copies each origin log (transaction + log index) at most once per vault, but `AlonqReactive` still counts a re-delivered log twice in its record of the leader's position | A duplicate never copies twice; a duplicated sell's fraction can be computed from a record that's off until the next resync |
-
-**The planned fix: one definition, shared by the copy engine and the indexer**
+**The copy engine's rule** (`AlonqReactive`, tested in [`TradeIdentification.t.sol`](contracts/test/TradeIdentification.t.sol))
 
 | Question | Rule |
 |---|---|
-| Who is the leader? | The wallet whose Stock Token balance changes in the transaction. Never `tx.from` or the `Swap`'s `sender`, so bots, smart accounts and routers that pay another wallet are all handled. |
-| Which token? | An official Stock Token that is also a currency of a v4 pool that swapped in the same transaction. |
-| Is it a trade? | A `Swap` in an allowlisted pool of that token, in the same transaction, in the same direction as the leader's balance change. Liquidity changes, plain transfers and arbitrage loops don't qualify. Any router qualifies, because the `Swap` is the proof. |
-| How much? | The leader's net change across all their transfers of that token in the transaction, so refunds aren't counted. Copy sizing stays on the Chainlink price. |
-| How are repeats avoided? | One trade per (transaction, leader, token). Each log is processed once, and the executor refuses a second copy of the same origin trade. |
+| Who is the leader? | The followed wallet whose Stock Token moved: never `tx.from` or the swap's `sender`, so routers that deliver to another wallet are handled. |
+| Which token? | An official Stock Token (the registry's list). |
+| Is it a trade? | Only if the same transaction swapped that token, in the same direction, in a registered Uniswap v4 pool (`setPools`, every pool of each listed token: `pnpm stock-pools`). The swap is the proof, so any router qualifies and liquidity changes, gifts, wallet moves, mints and burns never do. The swap and the leader's transfer are paired in either order. |
+| Which way? | Tokens into the leader with a buy swap is a buy; out with a sell swap is a sell. A transfer against a swap in the other direction isn't a trade. |
+| How much? | The leader's transfer, capped at what the pools swapped in that transaction, so a router's fee or refund can't inflate it. |
+| How are repeats avoided? | Each origin log is applied once (a re-delivered log doesn't move the position record or trade again); one trade per (transaction, leader, token, side); and the executor copies each origin log at most once per vault. |
 
-`react()` sees one log at a time and never learns when a transaction has ended. The plan is to buffer a leader's transfers per transaction and emit the trade when a log from a later block arrives, with a scheduled tick as a backstop for quiet periods. The other option, copying on the first matching transfer, keeps today's latency but over-counts refunds. Either way, `AlonqReactive` also subscribes to `Swap` events in the 228 stock pools: about 6,000 extra paid reactions a day at the measured volume. Shipping the fix means redeploying `AlonqReactive` and `AlonqExecutor`.
+A transfer whose transaction has no matching swap is reported as `TransferIgnored` once that transaction is over, which is when the next event for that token arrives.
 
-The tests will replay the real transactions found above as fixtures, against both the contract and the indexer, so the two can't drift apart:
-- Universal Router buys and sells, direct and through ETH
-- another router
-- a router paying a different wallet
-- a smart account
-- a contract trading for itself
-- an arbitrage loop
-- liquidity adds, removes and rebalances
+**Supported routes:** Uniswap v4 pools of the listed Stock Tokens, through the PoolManager directly or any router, including the Universal Router and third-party routers. **Not supported, so never copied:** Uniswap v3 pools, Rialto, and any pool created after the last `pnpm stock-pools` until it's registered.
+
+**What we measured on Robinhood Chain** (November 2026)
+- The v4 `Swap` amounts are the swapper's deltas: negative means the stock went into the pool (a sell), positive means it came out (a buy). This matched the traders' transfers in every sampled transaction.
+- In 8 of 8 buys where the trader could be identified, the pool's `Swap` came before the token reached the trader.
+- 2 of 5 sampled NVDA trades went through routers that the old allowlist didn't include.
+- Liquidity changes move tokens to or from the PoolManager without a `Swap`, so under this rule they're never copied.
+
+**Replayed real transactions** ([`TradeReplay.t.sol`](contracts/test/TradeReplay.t.sol), fixtures from `pnpm trade-fixtures`). 40 real Robinhood Chain transactions that swapped a Stock Token in a v4 pool (blocks 126.9M–127.0M; 28 of them delivered the tokens to an address other than the sender) were replayed log by log through the copy engine and compared with the trader's actual balance change:
+- **Never wrong:** no trade had the wrong trader, token or direction, and none was larger than the trader's balance change (all 40).
+- **33 exact.**
+- **4 copied smaller:**
+  - three solver or batch settlements, where most of the trader's order was matched directly and only part went through a pool;
+  - one aggregator that used several pools, some of them unregistered.
+- **3 not copied:**
+  - two SPY sells through pools that aren't in `config/robinhood-pools.json`;
+  - a dust transfer in a transaction that only sold.
+
+**Limits**
+- **Pool coverage:** only pools in `config/robinhood-pools.json` prove a trade. The market sync finds hookless pools at the standard fee tiers. Real SPY volume went through pools it doesn't list, so those trades are skipped (copied too small or not at all, never wrongly). Re-run `pnpm --filter indexer sync-markets` and `pnpm stock-pools`, and register new pools; the indexer's `/markets/health` lists pools it isn't tracking.
+- **Partly matched orders:** when a solver matches part of an order directly, only the part that went through a pool is copied.
+- **Split deliveries** add up, capped at what the pools swapped.
+- **Two leaders, one token, one transaction:** each leader's transfer is tracked separately, but together they're capped at what the pools swapped in that direction, so neither can borrow the other's swap (tested).
+- **Buy and sell of one token in one transaction** (an arbitrage loop by a leader): both legs are copied, so the follower ends flat like the leader.
+- **Cost:** every swap in a registered pool runs `react()` on Reactive Network. Measured: 53k gas each. At about 6,000 stock-pool swaps a day, that's an ongoing REACT cost, still to be confirmed on testnet.
+- **Rankings use a different rule:** the indexer still credits trades to `tx.from`, which is often a router, solver or bundler rather than the trader (see [the indexer README](apps/indexer/README.md)). The fix is to apply the copy engine's rule there too: the trader is the address whose balance of the token changed in a transaction with a matching swap. The replay harness above is the way to check it.
 
 ---
 
@@ -340,8 +394,9 @@ Each one is shown in the app in plain words, next to its transaction.
 | A paused token blocks the owner's exit | A close leaves an immovable token in the vault and withdraws everything else |
 | Spoofed callbacks | Executor accepts only the callback proxy, and only when the first argument equals the ALONQ reactive contract |
 | ALONQ team or executor misbehaves | Vaults expose only bounded executor functions, swaps can only return tokens to the vault, no admin withdrawal path, owner can always withdraw |
-| Gifts read as trades | Only venue transfers count; others are logged as `TransferIgnored` |
-| Liquidity deposits and withdrawals read as trades | **Open gap.** Today they look like venue transfers. Fix planned: require a same-direction `Swap` in the same transaction ([Trade identification](#trade-identification)) |
+| Gifts, wallet moves or liquidity changes read as trades | A transfer is a trade only with a same-direction `Swap` of that token in a registered v4 pool in the same transaction; others are logged as `TransferIgnored` ([Trade identification](#trade-identification)) |
+| A follower joins or leaves while a trade's batches are running | Each vault records the block it followed in (`followedAt`): trades from before it are never copied to it. An unfollow empties its slot instead of moving another follower into it, so no follower is skipped or reached twice. Tested in `CopyIdempotency.t.sol` |
+| The copy engine can't run (out of funds, owing fees) and nobody notices | Both contracts' funding and debt are read onchain; the indexer reports the last callback, pending batches and failed copies (`/health/execution`). The app shows every user a banner and "Paused · automation" instead of "Copying" when copying is known to be stopped; the operator sees the full health list, with unreadable values as unknown and old data as stale |
 | A leader's trade copied twice | Each trade carries its origin log (`originTx`, `originLogIndex`). The executor records a copy per (`tradeKey`, vault address) before calling the vault, so a duplicated callback, the same log reported twice, batches out of order or a follower moved in the list by an unfollow all copy once; a duplicate emits `CopyAlreadyProcessed`. A vault call that reverts is not recorded, so a later delivery can retry it; a vault's own skip counts as done (a late duplicate never buys at a moved price). Tested in `CopyIdempotency.t.sol` |
 | A missed log leaves the leader's recorded position wrong | A sell larger than the record is sent with an unknown fraction: the executor falls back to the leader's live balance and emits a fresh `LeaderPosition` snapshot. The operator can also resync with `AlonqExecutor.syncLeader`. Assumes Reactive delivers a chain's logs in order |
 | A sell can't execute (guard, stale price, under the minimum) | The vault records it in `owed` and sells it with the next sell of that token or on the cron sweep (one swap per vault per sweep); paused vaults and vaults that don't follow sells are left alone |
@@ -349,6 +404,52 @@ Each one is shown in the app in plain words, next to its transaction.
 | A copied buy runs out of gas as positions grow | A copy gets 1.5M per vault (`AlonqGas.COPY_VAULT_GAS`, compiled into both the reactive contract and the executor), 4 vaults per 6.35M callback (350k overhead). **Measured** with real Stock Tokens, Chainlink feeds and Uniswap v4 pools on a Robinhood fork (`test/fork/CopyGas.fork.t.sol`): 272k + 23k per position with the stop-loss off, 283k + 32k with it on, up to 17 positions (795k); today's 10 listed tokens peak at 571k. **Estimated** (extrapolated, not measured): every one of 32 tokens with the stop-loss on needs ~1.28M, 15% under the budget. Measured in `CopyGas.t.sol` from cold state: four vaults each really receive their full 1.5M and the callback completes with 125k to spare of the 6.22M left after the proxy's 130k (75k when all four also revert). A failure is contained (`CopyFailed` for that vault only, nothing spent, the batch carries on) |
 | One broken vault blocks everyone | try/catch per vault, cursor continues |
 | Service halts from unpaid gas | Funded REACT and ETH balances, status page, cron balance check |
+
+### Roles and authority
+
+Tested in [`PermissionBoundaries.t.sol`](contracts/test/PermissionBoundaries.t.sol) and [`StockSafety.t.sol`](contracts/test/StockSafety.t.sol).
+
+| Role | Can | Cannot |
+|---|---|---|
+| Vault owner (the follower) | Deposit, withdraw any token at any time (paused or stopped too), set rules and the rolling daily limits, pause, follow or unfollow, close | — |
+| `AlonqExecutor` | Call `copy`, `checkStop` and `maintain` on vaults, each bounded by the vault's rules, rolling daily limits, price guard and asset checks; swap output always returns to the vault | Withdraw, name a recipient, change rules, limits, mode, leader or owner, trade an unlisted token, sell what the vault doesn't hold |
+| The executor's deployer | `setFactory` once; `withdrawFees` (the executor's own ETH for callbacks); `syncLeader` | Touch a vault or its funds; swap in another factory |
+| `AlonqReactive`, the callback proxy | Deliver authenticated callbacks to the executor | Call a vault. A compromised one could forge trades; see below for what they can do |
+| `TokenRegistry` owner | List tokens (48h timelock), delist and restrict instantly, rotate the monitor key | Move funds, remove the monitor, renounce ownership |
+| `AlonqConfig` owner | Set the per-copy fee (capped at $0.50), the sequencer feed, the held-price age (capped) | Move funds |
+| `UniswapV4Adapter` owner | Set swap routes | Redirect output: the vault checks what it received against its own minimum |
+| Monitor key | Restrict listed tokens, clear its own restrictions, post heartbeats | Anything else |
+| Factory | Create and register vaults | Nothing after creation: no admin |
+
+Vaults are EIP-1167 minimal proxies of an implementation fixed at deployment. There's no proxy admin and no upgrade path: a new version means new vaults that owners choose to move to.
+
+### If the callback path is compromised
+
+ALONQ trusts Reactive Network, the callback proxy and `AlonqReactive` to report trades truthfully. If any of them were compromised, forged trades would reach the executor as if they were real, each with its own origin key, so the once-per-vault record wouldn't stop them. Each vault limits what forged trades can do, by itself, onchain:
+
+- **Every copy passes the vault's own checks:** the owner's rules (copy size, `maxPerTradeUsd`, the 40% per-stock limit, minimum size), the price guard against Chainlink, and the oracle, sequencer, multiplier and restriction checks. Output always returns to the vault. Nothing can name a recipient.
+- **Rolling 24-hour limits** (`AlonqVault.setLimits`, owner only):
+  - **Buys:** at most `dailyBuyUsd` of buying across all tokens (default 5 × `maxPerTradeUsd`).
+  - **Copies:** at most `dailyCopies` copied buys and sells (default 20). That also caps copy fees, since the fee per copy is capped.
+  - **How they refill:** continuously over 24 hours, with no midnight reset to burst through.
+  - **What counts:** only successful swaps; a refused or failed swap counts nothing.
+  - **Near the limit:** a buy larger than what's left is shrunk to fit, or skipped as `DailyLimit` if that's under the minimum.
+  - **Sells over the copy limit:** they stay owed and are sold by the sweep. Sweep and stop-loss sales don't count, since they only sell what the vault holds and can't open a position.
+- **So the most a compromised callback path can cost a vault in a day** is the spread the price guard allows on `dailyBuyUsd` of buying and on selling what it holds, plus `dailyCopies` capped fees. It can never take the funds themselves.
+- **The owner's controls never depend on the automation:**
+  - `setMode(Paused)` stops every copied buy and sell;
+  - `unfollow()` leaves the leader;
+  - `withdraw` and `closeAndWithdraw` work in any state, paused, stopped or with the automation down.
+
+Tested in [`CopyLimits.t.sol`](contracts/test/CopyLimits.t.sol):
+- forged unique trades in volume, and many small ones;
+- the per-stock limit;
+- the rate limit refilling, at the exact second;
+- boundary values;
+- failed swaps;
+- blocked sells and retries;
+- pause and withdraw;
+- other vaults staying unaffected.
 
 > Not audited. Do not deposit funds you can't afford to lose. Stock Tokens are not available to U.S. persons or residents of other restricted jurisdictions.
 
@@ -358,35 +459,81 @@ Each one is shown in the app in plain words, next to its transaction.
 
 ## Deployments
 
-| Contract | Network | Address |
-|---|---|---|
-| `AlonqReactive` | Reactive mainnet (1597) | `TBD` |
-| `AlonqExecutor` | Robinhood Chain (4663) | `TBD` |
-| `AlonqVaultFactory` (not yet written) | Robinhood Chain (4663) | `TBD` |
-| `TokenRegistry` | Robinhood Chain (4663) | `TBD` |
-| `LeaderRegistry` | Robinhood Chain (4663) | `TBD` |
+### Live on testnet: Base Sepolia (84532) + Reactive Lasna (5318007)
+
+Robinhood Chain's testnet isn't a Reactive origin ([Reactive's chain list](https://dev.reactive.network/origins-and-destinations)), so the full system runs on Base Sepolia, which plays Robinhood Chain (origin and destination), with Reactive Lasna running the reactive contract. The Stock Tokens, USDG and price feeds there are mocks. Addresses are also in [`contracts/deployments/dev-base-sepolia-lasna.json`](contracts/deployments/dev-base-sepolia-lasna.json).
+
+| Contract | Chain | Address | Deploy transaction |
+|---|---|---|---|
+| `AlonqReactive` (the copy engine) | Reactive Lasna | [`0x51dc09F54B39cb69AD2F5a660d9819E7FCc2c8fd`](https://lasna.reactscan.net/address/0x51dc09F54B39cb69AD2F5a660d9819E7FCc2c8fd) | [`0x6928c1e6…`](https://lasna.reactscan.net/tx/0x6928c1e6532768e9477193db891919f6a825c55e71b08f411a8b426c796924b7) |
+| `AlonqExecutor` (callback target) | Base Sepolia | [`0x7A89366a3eB79c1cae9Fd6E2bb7CbF69F31C6a92`](https://sepolia.basescan.org/address/0x7A89366a3eB79c1cae9Fd6E2bb7CbF69F31C6a92) | [`0x59f87e00…`](https://sepolia.basescan.org/tx/0x59f87e005c17ac5ad52e7c388d41d64b4439196d03e1e4952cf2c38fc7a7bca2) |
+| `AlonqVaultFactory` | Base Sepolia | [`0x2Abad8b8D3D0714F670FBA40276E3B5375d2f7B9`](https://sepolia.basescan.org/address/0x2Abad8b8D3D0714F670FBA40276E3B5375d2f7B9) | [`0x3d68842d…`](https://sepolia.basescan.org/tx/0x3d68842defa4444d663d08d6ab7a83a0237fe33daee89aefe751282b66489098) |
+| `AlonqVault` (implementation, cloned per follower) | Base Sepolia | [`0x56e8b610A9C021DF29474c35e9B55966211787f3`](https://sepolia.basescan.org/address/0x56e8b610A9C021DF29474c35e9B55966211787f3) | created by the factory deploy |
+| `TokenRegistry` | Base Sepolia | [`0xD3672C737824998d0087075a39592E84B4FE4F75`](https://sepolia.basescan.org/address/0xD3672C737824998d0087075a39592E84B4FE4F75) | [`0x5b84134e…`](https://sepolia.basescan.org/tx/0x5b84134ec3496d63da8d0ddac275977be665434a4937e3d59a9c34c1d1e02f83) |
+| `LeaderRegistry` | Base Sepolia | [`0x17c9D44a3170a1fB921C19C8309C83f58C17716E`](https://sepolia.basescan.org/address/0x17c9D44a3170a1fB921C19C8309C83f58C17716E) | [`0x662d0145…`](https://sepolia.basescan.org/tx/0x662d0145c056f467724ed55893617850eb1e5ed9c2087d83f6d058c50476b4c8) |
+| `EligibilityRegistry` | Base Sepolia | [`0x02e5072aB4522fB32c12624f2CC9D40E8b49ba5d`](https://sepolia.basescan.org/address/0x02e5072aB4522fB32c12624f2CC9D40E8b49ba5d) | [`0xae33800b…`](https://sepolia.basescan.org/tx/0xae33800b75ee1bd282481131d3a60d1bc21f47ec9c7e6495221909d9249e9750) |
+| `AlonqConfig` | Base Sepolia | [`0xF9ddB7Dc594f349f47C13D8b5DE484f8463714c9`](https://sepolia.basescan.org/address/0xF9ddB7Dc594f349f47C13D8b5DE484f8463714c9) | [`0xd3cdadfd…`](https://sepolia.basescan.org/tx/0xd3cdadfd9b72e58835494ef6d2046bd94b82af6e6384c69349dbc9de8263cf2a) |
+| Mock USDG | Base Sepolia | [`0x96F7BA8E912840D9eB2f0b813A2aC02A2f45F7C6`](https://sepolia.basescan.org/address/0x96F7BA8E912840D9eB2f0b813A2aC02A2f45F7C6) | [`0x00b80576…`](https://sepolia.basescan.org/tx/0x00b8057622ced56c685e167721e4140200770c5d6d6d666c1ae6f1e0f1a8727f) |
+| Mock NVDA / TSLA Stock Tokens | Base Sepolia | [`0x43622dD1…884E`](https://sepolia.basescan.org/address/0x43622dD1861EA5728CDfC32AEa5D5335928D884E) / [`0x3B9C0fD5…6875`](https://sepolia.basescan.org/address/0x3B9C0fD5f74C9c04505a474602A31e4A08906875) | [`0x1ec6ee6a…`](https://sepolia.basescan.org/tx/0x1ec6ee6add546f1e5cd763d4c5c2842b87b70595a6167764defdc994c4e6634e) / [`0x80360ac5…`](https://sepolia.basescan.org/tx/0x80360ac5efea4bdc00584b175dcf1eb1d7d2701984e77cef3551994ad385ef15) |
+| `MockVenue` (where the leader trades) | Base Sepolia | [`0x2D6139aED59e3643fD92EdB11DfC8B8CB26F8ee8`](https://sepolia.basescan.org/address/0x2D6139aED59e3643fD92EdB11DfC8B8CB26F8ee8) | [`0x77d4ceb1…`](https://sepolia.basescan.org/tx/0x77d4ceb1932b34d6649c6d9e580b1e2ee72cccf22e6022bb5f3deb990ecb9f3e) |
+
+The test leader is [`0xc91E9c4B…D6aC`](https://sepolia.basescan.org/address/0xc91E9c4Bb87DA53623BAfF446cbbBB9b818fD6aC) ("Ada (dev leader)" in `LeaderRegistry`).
+
+**On Reactscan:** the reactive contract's [reactive executions](https://lasna.reactscan.net/address/0x51dc09F54B39cb69AD2F5a660d9819E7FCc2c8fd?screen=reactive_executions) (every `react()` run), [subscriptions](https://lasna.reactscan.net/address/0x51dc09F54B39cb69AD2F5a660d9819E7FCc2c8fd?screen=subscriptions) and [callbacks](https://lasna.reactscan.net/address/0x51dc09F54B39cb69AD2F5a660d9819E7FCc2c8fd?screen=callbacks). On 1 Dec 2026 it listed 33 reactive executions, 5 subscriptions and 10 callbacks. The 10 callbacks are the 10 trades in the table below.
+
+> **This deployment predates the latest hardening.** It runs the copy engine from before the swap-proof trade identification, the rolling limits and the gas-budget changes. It identifies a trade as a Stock Token transfer between the leader and the registered venue. Those changes are built and tested ([Status](#status)) and go live with the next deploy.
+
+### Robinhood Chain mainnet (4663) + Reactive mainnet (1597)
+
+Not deployed yet. [`DeployRobinhood.s.sol`](contracts/script/DeployRobinhood.s.sol) targets chain 4663 with Reactive mainnet and the callback proxy below. Reactive lists Robinhood Chain as both an origin and a destination.
 
 **External addresses used**
 
 | | Address |
 |---|---|
-| Reactive system contract | `0x8888888888888888888888888888888888888888` |
-| Robinhood Chain callback proxy | `0x476F44b11F5C942c58f4c8E3d0300E5710743585` |
+| Reactive system contract (subscriptions, callbacks, debt) | `0x8888888888888888888888888888888888888888` |
+| Callback proxy (Robinhood Chain, and Base Sepolia) | `0x476F44b11F5C942c58f4c8E3d0300E5710743585` |
 | Uniswap v4 PoolManager (Robinhood) | `0x8366a39cc670b4001a1121b8f6a443a643e40951` |
+| USDG (Robinhood) | `0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168` |
 
 <a id="proof-of-execution"></a>
 
 ### Proof of execution
 
-| Step | Transaction |
-|---|---|
-| Leader buys a Stock Token (origin) | `TBD` |
-| `react()` on Reactive Network | `TBD` |
-| Callback delivered to `AlonqExecutor` | `TBD` |
-| Follower vault `CopyExecuted` | `TBD` |
-| Follower vault `CopySkipped(PriceBand)` | `TBD` |
-| Leader sells, follower copies the exit | `TBD` |
-| Stop-loss triggered by cron sweep | `TBD` |
+Every leader trade on the live testnet deployment and the callback Reactive delivered for it. Each callback transaction is sent by Reactive's signer ([`0xF9F61C1D…14B0`](https://sepolia.basescan.org/address/0xF9F61C1D3325e2d4aBb55dd9e0Db84F7A0D914B0)) to the callback proxy (`0x476F…3585`). The proxy calls `AlonqExecutor.onLeaderTrade`, which runs every follower's vault. The vault results are decoded from each callback's `Copied` and `Skipped` events, and each event carries the leader's transaction hash (`originTx`).
+
+| Trade id | Leader's trade | Leader transaction (origin) | Reactive callback (destination) | Delay | Callback gas | What the followers' vaults did |
+|---|---|---|---|---|---|---|
+| 1 | Buy NVDA | [`0x321fdc48…`](https://sepolia.basescan.org/tx/0x321fdc4829e62632adc7debf16d195dfd27baeac2b0e798cc0cfb942ed314b40) | [`0xbaf39a78…`](https://sepolia.basescan.org/tx/0xbaf39a78795ac4134a0ff7f025cd0c4bbee3d9e9dc0a6a51be56de3c6813dd98) | 12 blocks (~24 s) | 492,826 | 2 copied ($8.00 each) |
+| 2 | Buy NVDA | [`0x6568101b…`](https://sepolia.basescan.org/tx/0x6568101b81f13ae5970d8d552b0a2ce68b2ba9b79bc85796f38532d87f70d255) | [`0x652a47ac…`](https://sepolia.basescan.org/tx/0x652a47acd1ea92d44e3c9aa94c1bdb4a5244c971227909f89044cb547ef4a923) | 7 blocks (~14 s) | 419,036 | 1 copied, 2 skipped: `StockLimit` (40% per-stock cap reached) |
+| 3 | Buy NVDA | [`0x667c2da9…`](https://sepolia.basescan.org/tx/0x667c2da90cca10c2ccf9ec58e643740f8d41389ef9b4e3647e818cf823e7b848) | [`0xed5d81c2…`](https://sepolia.basescan.org/tx/0xed5d81c20b6f26bfb6cad83018f1f193d26be768f539ed5956d10a938ed494c5) | 11 blocks (~22 s) | 419,036 | 1 copied, 2 skipped: `StockLimit` |
+| 4 | Buy NVDA | [`0x2535848f…`](https://sepolia.basescan.org/tx/0x2535848ff76b7389e6a918655b92301e5fb4cde5a27f1fb600c09cbf0495a376) | [`0x86b41cb2…`](https://sepolia.basescan.org/tx/0x86b41cb2e6ce9bc547cb2e643e4ab9a297352bc29d3432a8523b945016882371) | 4 blocks (~8 s) | 419,024 | 1 copied, 2 skipped: `StockLimit` |
+| 5 | Buy NVDA | [`0x2539c31e…`](https://sepolia.basescan.org/tx/0x2539c31e13962104f514d40af0f936731a26c65d3ad4f58c21f78c188eeb11e6) | [`0x8c158935…`](https://sepolia.basescan.org/tx/0x8c15893507bf1219e5fa092c56043f1048900223b4905de87de8eb47690c50c0) | 5 blocks (~10 s) | 419,036 | 1 copied, 2 skipped: `StockLimit` |
+| 6 | Buy NVDA | [`0xaf37116f…`](https://sepolia.basescan.org/tx/0xaf37116fb8e2f2b92dcb25e2d9f9752eb67248414abcbf42e43f8029bc624699) | [`0x7d1954d0…`](https://sepolia.basescan.org/tx/0x7d1954d0888ceefcb8cc9d065887ff589e37593649ca96f2f8e4afd8d8e6b793) | 5 blocks (~10 s) | 290,390 | 4 skipped: `TooSmall` (follower's share under their minimum) |
+| 7 | Buy NVDA | [`0x088aaf23…`](https://sepolia.basescan.org/tx/0x088aaf2356a8213ad1e57310533c887ff813f3fa0fe20b7190ea7ffe45117d7a) | [`0xb631ef84…`](https://sepolia.basescan.org/tx/0xb631ef847f60c0ac0518354a29634741eb5989c574dba4ab1f6018f66b77cbf5) | 5 blocks (~10 s) | 731,500 | 3 copied, 2 skipped: `StockLimit` |
+| 8 | Buy NVDA | [`0xe50a069f…`](https://sepolia.basescan.org/tx/0xe50a069feac1b6d45260077047c725bfd8e29a7a9432791c600e9c65b3d2e112) | [`0x60e2cecf…`](https://sepolia.basescan.org/tx/0x60e2cecf71a2d8679a75b225baac71095e161a4d434f21a76d8dad6af116647a) | 7 blocks (~14 s) | 529,417 | 1 copied ($10.00), 4 skipped: `StockLimit` |
+| 9 | Sell NVDA | [`0x3c6dcbcf…`](https://sepolia.basescan.org/tx/0x3c6dcbcf057ebf3cccfa747f08b6e136dc3a786e3563f2527af02688d238ba1d) | [`0x7009742a…`](https://sepolia.basescan.org/tx/0x7009742aac02e18f2ad1b3e2aab4094226c3901faf1343042867b0232e4dadab) | 6 blocks (~12 s) | 506,819 | 4 copied (sold $8.00 each), 1 skipped: `TooSmall` |
+| 10 | Sell NVDA | [`0xc5808da9…`](https://sepolia.basescan.org/tx/0xc5808da98cb2d0a0e242ad6526f167f05c609a4b4b3f18a48f15c8782c8a4121) | [`0x41c8a905…`](https://sepolia.basescan.org/tx/0x41c8a905ddf5d80865ddfce0f4c8594888b6fc975be162d956de94b19bf3778c) | 3 blocks (~6 s) | 297,607 | 1 copied (sold $10.00), 4 skipped: `NotHeld` (nothing left to sell) |
+
+What the table shows:
+- **Detected without a bot:** each leader transaction is a plain `buy` or `sell` on the venue. Nothing in it mentions ALONQ, and the copy arrives in a separate transaction from Reactive's signer.
+- **Per-follower rules are enforced onchain:**
+  - `StockLimit`: the 40% per-stock cap stopped vaults already heavy in NVDA from buying more.
+  - `TooSmall`: the follower's share of the trade was under their minimum.
+  - `NotHeld`: a sell for a stock the vault had already sold.
+- **Sells are copied, and only as a fraction:** trade 9 sold the same fraction from every vault that held NVDA.
+- **Delay:** 3–12 Base Sepolia blocks (2-second blocks, so 6–24 s) from the leader's trade to the copy. This is testnet delivery through Lasna. Robinhood mainnet latency isn't measured yet.
+- **Not every trade got a callback:** two more leader buys in the same window got none, [`0x3ea40707…`](https://sepolia.basescan.org/tx/0x3ea40707a7a8964deafd1a2a86c6e1819c973d4a5ac979bc2101e26920ace77f) and [`0xbbf3eb01…`](https://sepolia.basescan.org/tx/0xbbf3eb0174679c587451ea31403ece54d77e3102754e649bfe8b0d18fac8cac1). The cause isn't visible in the onchain data. This is why the app tracks automation health, and why the executor has a recovery request (`requestBatch`).
+- **Not yet shown live:** a price-guard skip and a cron stop-loss sweep on this deployment. Both are covered by the test suite.
+
+**Check it yourself** (Base Sepolia's public RPC answers log queries over at most 200 blocks):
+
+```bash
+# The callback: sent by Reactive's signer to the callback proxy
+cast tx 0x7009742aac02e18f2ad1b3e2aab4094226c3901faf1343042867b0232e4dadab --rpc-url https://sepolia.base.org
+# The executor's record of trade 9, pointing back to the leader's sell
+cast logs --address 0x7A89366a3eB79c1cae9Fd6E2bb7CbF69F31C6a92 --from-block 63842379 --to-block 63842379 --rpc-url https://sepolia.base.org
+```
 
 ---
 
@@ -470,15 +617,37 @@ cd contracts && forge test -vvv
 
 CI runs `forge fmt --check`, `forge build` and `forge test` on every push and pull request, plus lint and build for the web app.
 
+**Last full run (1 Dec 2026):**
+- Contracts: 253 passed, 0 failed (20 suites, fork tests excluded).
+- Robinhood fork tests: not verified this run. The public RPC answered forge with HTTP 403 Cloudflare challenges: 1 passed, 5 failed on those RPC errors, 1 skipped. They need a private `ROBINHOOD_RPC`.
+- Web: 174 passed. Indexer: 55 passed.
+- `forge fmt --check`, lint, typecheck and the production build: all clean.
+
+**Local versus testnet.** Everything below runs locally. The contract tests use a mock of Reactive's system contract and callback proxy, which delivers callbacks with the gas Robinhood Chain's proxy really forwards (the requested limit less 130k, read onchain). Robinhood fork tests use the real Stock Tokens, Chainlink feeds and Uniswap v4 pools. Not yet run on any testnet with the current contracts:
+- delivery of a 6.35M copy callback and a 7M sweep callback (Reactive doesn't document a maximum);
+- the REACT cost of reacting to every registered pool's swaps;
+- end-to-end copies, duplicates and the health view against real events.
+
+**Gas assumptions** (`contracts/src/libraries/AlonqGas.sol`, measured in `CopyGas.t.sol`, `MaintainGas.t.sol`, `test/fork/CopyGas.fork.t.sol`):
+
+| Path | Budget | Measured worst case (cold state) |
+|---|---|---|
+| Copy callback, 4 vaults | 6.35M (1.5M × 4 + 350k) | Every vault gets its full 1.5M; 116k spare with four vaults using it all, 66k when all four also revert |
+| One copied buy | 1.5M | Real swaps: 283k + 32k per position with the stop-loss on, measured to 17 positions (795k); 32 positions estimated at about 1.29M |
+| Sweep callback, 4 vaults | 7M (1.5M × 4) | Four vaults burning their whole budget: 6.01M of the 6.87M forwarded |
+| `react()` on Reactive Network | 900k cap | A leader's buy with 32 followers (8 parallel callbacks): 302k; any pool swap: 53k |
+
+Followers past the first 32 are reached 4 at a time by continuation callbacks, one round trip each, so a trade reaches a follower in position 100 about 17 round trips after the leader. A lost continuation shows in the health view as a pending batch; the operator re-asks with `AlonqExecutor.requestBatch`, which can't copy anyone twice and refuses a batch past the leader's followers (`NoSuchBatch`). A trade has no maximum age: a late recovery copies at the price at that time, still inside the vault's price guard and limits, so recover lost batches promptly.
+
 | Test | What it proves |
 |---|---|
 | `test_firstFollowerSubscribesExactlyTwoAnyContractTransferFilters` | A leader's first follower creates exactly two `Transfer` subscriptions (sent, received) |
 | `test_moreFollowersDontSubscribeAgain_lastOneLeavingUnsubscribes` | Subscriptions follow the follower count, and the last follower leaving removes them |
-| `test_classifiesBuysSellsAndTransfers` | Venue → leader is a buy, leader → venue is a sell, anything else is a plain transfer |
-| `test_aBuyFromTheUniversalRouterRequestsACallbackWithOriginTxAndBlock` | A buy produces one callback carrying the origin transaction and block |
-| `test_aPlainTransferIsLoggedNotCopied` | A non-venue transfer emits `TransferIgnored` and never triggers a copy |
+| `test_classifiesCandidatesByDirection_theSwapDecides` | Into the leader is a buy candidate, out a sell candidate; mints, burns and leader-to-leader moves never trade |
+| `test_aRouterBuyRequestsACallbackWithOriginTxLogAndBlock` | A buy with its swap produces one callback carrying the origin transaction, log and block |
+| `test_aPlainTransferIsLoggedNotCopied` | A transfer with no swap emits `TransferIgnored` and never triggers a copy |
 | `test_aWethPaymentIsIgnored_onlyTheStockTokenLegCounts` | Only the Stock Token leg of a trade counts |
-| `test_twentyFiveFollowersFanOutToThreeParallelCallbacksSizedPerBatch` | Followers fan out as parallel callbacks, each sized for its batch |
+| `test_twentyFiveFollowersFanOutToSevenParallelCallbacksSizedPerBatch` | Followers fan out as parallel callbacks, each sized for its batch |
 | `test_onlySystemCanReact` | Only Reactive's system contract can call `react()` |
 
 [`SellDivergence.t.sol`](contracts/test/SellDivergence.t.sol) drives the whole loop (reactive → executor → vaults, with Reactive's callback delay simulated) through histories where the follower's position doesn't match the leader's:
@@ -532,20 +701,24 @@ Honest progress, updated as we build.
 | Landing page | Done |
 | Build and CI: contracts compile, formatted, tested on every push | Done |
 | Copy loop proven on testnets (Base Sepolia → Reactive Lasna → Base Sepolia) | Done: 6 trades copied in 1.0–1.6 s, mean 1.37 s |
-| `AlonqReactive`: filtered subscriptions, venue filter, parallel batch callbacks, leader add/remove from follower-count events, cron stop-loss sweep | Built, tested |
-| Trade identification: one rule for the copy engine and the indexer (leader = holder whose balance changes, same-transaction `Swap` proof, per-transaction netting, origin dedupe) | Gaps measured on real data; fix designed, not started ([details](#trade-identification)) |
+| `AlonqReactive`: filtered subscriptions, parallel batch callbacks, leader add/remove from follower-count events, cron stop-loss sweep | Built, tested |
+| Trade identification in the copy engine: same-transaction v4 `Swap` proof, any router, sized at what the pool swapped, each origin log once | Built, tested with events modelled on measured Robinhood Chain data; not yet deployed. The indexer's rankings still use `tx.from` ([details](#trade-identification)) |
+| Automation health: funding, debt, last callback, pending batches, failed copies; user banner when copying is stopped | Built, tested |
 | `AlonqExecutor`: callback auth, trade valuation, batching with per-vault gas cap, follower lists, leader position snapshots, sweep | Built, tested |
 | `AlonqVault`: rules, sizing, price band, exposure cap, market-closed rule, stop-loss, sells-only/pause, close and withdraw | Built, tested |
 | Sell copies against divergent histories: fraction fixed at detection, owed sells carried and retried | Built, tested (24 cases); not yet deployed (needs the redeploy) |
 | Trade Guard and stock-safety monitor: ordered checks, asset restrictions by source, restrict-only monitor key with heartbeat, multiplier-change rule | Built, tested (28 contract cases, 11 policy cases); not yet deployed. App status card per stock not started |
 | Copy execution hardening: once-per-vault copies keyed by origin log, gas budgets in one shared library (copy 1.5M × 4, sweep 1.5M × 4), gas-aware sale loops | Built, tested locally and on a Robinhood fork; not yet deployed. Testnet checks of callback delivery at 6.35M / 7M are outstanding |
 | App loading states: one shape-morphing loader for every data wait, indexer requests time out at 12–13s | Built, tested |
+| Compromised-callback limits: rolling 24-hour buy and copy limits per vault, owner-set | Built, tested (14 adversarial cases); not yet deployed |
+| Trade identification checked on 40 real Robinhood Chain transactions | Never wrong; 33 exact, 7 copied smaller or skipped ([details](#trade-identification)) |
 | `AlonqVaultFactory`: one-transaction create + deposit + rules + follow | Built, tested |
 | `TokenRegistry` (timelock, scaled prices, staleness and oracle-pause checks), `LeaderRegistry` | Built, tested |
 | `UniswapV4Swap` adapter (PoolManager direct, multi-hop), fork-tested on Robinhood mainnet: 8 real copies in one callback, 2.2M gas | Built, tested |
-| Full system live on testnets (Base Sepolia + Lasna): leader auto-subscribed, buys and sells copied in 1.0–1.4 s, price-band skip shown | Done |
+| Full system live on testnets (Base Sepolia + Lasna): leader auto-subscribed, 10 leader trades copied or skipped by rule across up to 5 vaults, 3–12 blocks after the leader ([proof](#proof-of-execution)); 2 more trades got no callback (cause not established) | Done, on the pre-hardening build |
 | Mainnet deployment and proof transactions | Not started (needs Chainlink feed addresses, REACT, Robinhood ETH) |
-| App: discover, leader profile, copy setup, vault dashboard, status, leader studio | Not started |
+| App: discover traders, leader profile, copy setup, portfolio and vault dashboards, activity log, automation health | Built, running on the testnet deployment |
+| Leader studio (testnet only): the leader's wallet buys and sells test stocks and watches followers' copies arrive (`/app/studio`) | Built |
 
 The order of work and dates are in [docs/implementation-plan.md](docs/implementation-plan.md).
 
@@ -555,8 +728,8 @@ The order of work and dates are in [docs/implementation-plan.md](docs/implementa
 
 | Criterion | Evidence |
 |---|---|
-| **Execution** | Contracts live on Reactive mainnet and Robinhood Chain, real reactive transactions and callbacks in [Proof of execution](#proof-of-execution), passing tests, a working app on real data. |
-| **Integration** | Reactive is the copy engine: filtered subscriptions, `react()` decision logic, authenticated callbacks, self-continuing batches, cron sweeps. Remove Reactive and the product needs a custodial bot. |
+| **Execution** | The full system is live on Reactive Lasna + Base Sepolia, with 10 real leader trades and their Reactive callbacks linked in [Proof of execution](#proof-of-execution). Real Robinhood trades are replayed and fork-tested, the test suites pass, and the app runs on the testnet deployment. A Robinhood mainnet deploy is next ([Status](#status)). |
+| **Integration** | Reactive is the copy engine: filtered subscriptions added and removed at runtime, `react()` decision logic, parallel authenticated callbacks, self-continuing batches, cron sweeps ([step-by-step walkthrough](#reactive-walkthrough)). Remove Reactive and the product needs a custodial bot. |
 | **Usefulness** | A proven behaviour (copy trading) made safer for a new, growing asset class, with real users on both sides (followers and leaders) and a path to a company. |
 | **Craft** | Plain-language rules, every copy explained, a distinct brand and motion system, clean contracts with clear responsibilities, documented design decisions. |
 

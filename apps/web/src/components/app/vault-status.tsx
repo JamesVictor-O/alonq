@@ -1,5 +1,8 @@
+"use client";
+
 import { twMerge } from "tailwind-merge";
 import type { VaultView } from "./use-vaults";
+import { useInfraHealth } from "./infra-health";
 
 const tile = ["bg-volt", "bg-lilac", "bg-butter", "bg-mist"];
 
@@ -14,7 +17,14 @@ export function vaultStatus(v: Pick<VaultView, "stopped" | "value" | "netDeposit
 
 /** The status as text in a bordered label: no dots, and never colour alone. */
 export function StatusLabel({ vault, className }: { vault: Pick<VaultView, "stopped" | "value" | "netDeposits" | "mode">; className?: string }) {
-  const s = vaultStatus(vault);
+  // "Copying" only when the automation is known to be running: stopped, unverified (or not yet checked) and late
+  // copies each say so. The owner's own pause and the stop-loss show as they are.
+  const health = useInfraHealth();
+  const own = vaultStatus(vault);
+  const stopped = own === "Copying" && health?.copyingStopped === true;
+  const s: Status = stopped ? "Paused" : own;
+  const qualifier =
+    own !== "Copying" ? null : !health ? "checking" : health.copyingStopped ? "automation" : health.unverified ? "unverified" : health.delayed ? "delayed" : null;
   return (
     <span
       className={twMerge(
@@ -26,7 +36,7 @@ export function StatusLabel({ vault, className }: { vault: Pick<VaultView, "stop
         className,
       )}
     >
-      {s}
+      {qualifier ? `${s} · ${qualifier}` : s}
     </span>
   );
 }

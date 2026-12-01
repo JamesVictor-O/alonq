@@ -19,6 +19,18 @@ contract MockVenue {
 
     event Bought(address indexed buyer, address indexed token, uint256 usdgIn, uint256 tokensOut);
     event Sold(address indexed seller, address indexed token, uint256 tokensIn, uint256 usdgOut);
+    /// @notice Uniswap v4 PoolManager's Swap, so the copy engine sees this venue's trades as it sees real ones: the
+    /// swapper's deltas, currency0 = USDG, currency1 = the token (pool id = `poolId(token)`).
+    event Swap(
+        bytes32 indexed id,
+        address indexed sender,
+        int128 amount0,
+        int128 amount1,
+        uint160 sqrtPriceX96,
+        uint128 liquidity,
+        int24 tick,
+        uint24 fee
+    );
 
     error NoPrice();
 
@@ -37,8 +49,14 @@ contract MockVenue {
     }
 
     /// @notice Pay `usdgIn` USDG, receive tokens from the venue's reserve. Assumes 18-decimal tokens.
+    function poolId(address token) public pure returns (bytes32) {
+        return keccak256(abi.encode(token));
+    }
+
     function buy(address token, uint256 usdgIn) external returns (uint256 tokensOut) {
         tokensOut = quoteBuy(token, usdgIn);
+        // forge-lint: disable-next-line(unsafe-typecast)
+        emit Swap(poolId(token), msg.sender, -int128(int256(usdgIn)), int128(int256(tokensOut)), 0, 0, 0, 0);
         usdg.safeTransferFrom(msg.sender, address(this), usdgIn);
         IERC20(token).safeTransfer(msg.sender, tokensOut);
         emit Bought(msg.sender, token, usdgIn, tokensOut);
@@ -49,6 +67,8 @@ contract MockVenue {
         uint256 p = price[token];
         if (p == 0) revert NoPrice();
         usdgOut = tokensIn * p / 1e18;
+        // forge-lint: disable-next-line(unsafe-typecast)
+        emit Swap(poolId(token), msg.sender, int128(int256(usdgOut)), -int128(int256(tokensIn)), 0, 0, 0, 0);
         IERC20(token).safeTransferFrom(msg.sender, address(this), tokensIn);
         usdg.safeTransfer(msg.sender, usdgOut);
         emit Sold(msg.sender, token, tokensIn, usdgOut);

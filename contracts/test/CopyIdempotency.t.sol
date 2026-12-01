@@ -105,33 +105,35 @@ contract CopyIdempotencyTest is Fixture {
 
     function test_theSameOriginLogReportedTwice_copiesOnce() public {
         AlonqVault[] memory v = _vaults(1);
+        _newTx();
         nvda.mint(leader, 20 * ONE);
+        _react(_swapLog(address(nvda), int256(20 * ONE)));
         IReactive.LogRecord memory l = _transferLog(address(nvda), poolManager, leader, 20 * ONE);
         _react(l);
-        _react(l); // Reactive delivers the same origin log again: a new tradeId, the same trade
-        assertEq(sys.callbacks(), 2);
-        _relayAll();
-        LeaderTrade memory t1 = rc.trade(1);
-        LeaderTrade memory t2 = rc.trade(2);
-        assertTrue(t1.tradeId != t2.tradeId);
-        assertEq(executor.tradeKey(t1), executor.tradeKey(t2), "keyed by the origin log, not the tradeId");
-        uint256 one = _held(v[0]);
-
-        AlonqVault[] memory fresh = _vaults(1); // the same trade, copied just once
-        assertEq(_held(fresh[0]), 0);
-        assertGt(one, 0);
-        assertTrue(executor.copied(executor.tradeKey(t1), address(v[0])));
+        _react(l); // Reactive delivers the same origin log again
+        assertEq(sys.callbacks(), 1, "the reactive contract applies each origin log once");
+        assertEq(rc.positionOf(leader, address(nvda)), 20 * ONE, "and doesn't count it twice in the position");
+        _deliver(0);
+        uint256 once = _held(v[0]);
+        assertGt(once, 0);
+        _deliver(0); // and the executor's record holds if the callback itself repeats
+        assertEq(_held(v[0]), once);
     }
 
-    function test_differentTradesInOneTransactionAreBothCopied() public {
+    function test_twoTokensInOneTransactionAreTwoTrades() public {
         AlonqVault[] memory v = _vaults(1);
-        _leaderBuys(address(nvda), 20 * ONE);
-        _leaderBuys(address(nvda), 20 * ONE); // same transaction hash, next log index
+        _newTx();
+        nvda.mint(leader, 20 * ONE);
+        tsla.mint(leader, 5 * ONE);
+        _react(_swapLog(address(nvda), int256(20 * ONE)));
+        _react(_transferLog(address(nvda), poolManager, leader, 20 * ONE));
+        _react(_swapLog(address(tsla), int256(5 * ONE)));
+        _react(_transferLog(address(tsla), poolManager, leader, 5 * ONE));
         _relayAll();
         LeaderTrade memory t1 = rc.trade(1);
         LeaderTrade memory t2 = rc.trade(2);
-        assertEq(t1.originTx, t2.originTx);
-        assertTrue(executor.tradeKey(t1) != executor.tradeKey(t2));
+        assertEq(t1.originTx, t2.originTx, "one transaction");
+        assertTrue(executor.tradeKey(t1) != executor.tradeKey(t2), "two trades");
         assertTrue(executor.copied(executor.tradeKey(t1), address(v[0])));
         assertTrue(executor.copied(executor.tradeKey(t2), address(v[0])));
     }
@@ -155,7 +157,7 @@ contract CopyIdempotencyTest is Fixture {
         }
     }
 
-    function test_aFollowerMovedByAnUnfollow_isNotCopiedTwice() public {
+    function test_anUnfollowDuringATrade_movesNobody_skipsNobody_copiesNobodyTwice() public {
         AlonqVault[] memory v = _vaults(6); // [v0 v1 v2 v3 | v4 v5]
         _leaderBuys(address(nvda), 20 * ONE);
         _deliver(1); // v4 and v5 copy
@@ -164,15 +166,150 @@ contract CopyIdempotencyTest is Fixture {
 
         vm.recordLogs();
         vm.prank(makeAddr("follower1"));
-        v[1].unfollow(); // swap-and-pop: v5 moves into index 1, inside the first batch's range
+        v[1].unfollow(); // its slot is emptied; nobody moves into it
         _forwardLogs(address(executor));
-        assertEq(executor.followersOf(leader, 1, 2)[0], address(v[5]));
+        assertEq(executor.followersOf(leader, 1, 2)[0], address(0), "an empty slot");
+        assertEq(executor.followersOf(leader, 5, 6)[0], address(v[5]), "v5 stays where it was");
+        assertEq(executor.followerCount(leader), 5);
+        assertEq(executor.followerSlots(leader), 6);
 
-        Vm.Log[] memory logs = _deliver(0); // covers [v0 v5 v2 v3]
-        assertEq(_count(logs, AlonqExecutor.CopyAlreadyProcessed.selector, address(v[5])), 1);
-        assertEq(_held(v[5]), each, "v5 not copied twice");
-        assertEq(_held(v[0]), each);
-        assertEq(_held(v[1]), 0, "the follower who left");
+        _deliver(0); // [v0 _ v2 v3]
+        for (uint256 i; i < 6; i++) {
+            assertEq(_held(v[i]), i == 1 ? 0 : each, "every follower once, the leaver none");
+        }
+    }
+
+    function test_aFollowerWhoJoinsDuringATrade_doesntGetThatTrade() public {
+        AlonqVault[] memory v = _vaults(4); // one full batch, then a fifth follower's batch
+        _leaderBuys(address(nvda), 20 * ONE);
+        _deliver(0);
+        vm.roll(block.number + 1); // later
+        AlonqVault late = _newVault("late", 100e6, _rules()); // slot 4
+        // The trade's continuation (or a re-delivery covering the new slot) reaches the newcomer: not copied.
+        ISystemContract.CallbackConfiguration_V_1_0 memory c = sys.callbackAt(0);
+        (bool ok,) = _deliverAt(c, 4);
+        assertTrue(ok);
+        assertEq(_held(late), 0, "joined after the trade");
+        assertGt(_held(v[0]), 0);
+        // Its next trade is copied normally.
+        _leaderBuys(address(nvda), 20 * ONE);
+        _relayAll();
+        assertGt(_held(late), 0);
+    }
+
+    function test_aNewFollowerFillsAnEmptySlot_andTheLastLeaverResetsTheList() public {
+        AlonqVault[] memory v = _vaults(3);
+        vm.recordLogs();
+        vm.prank(makeAddr("follower1"));
+        v[1].unfollow();
+        _forwardLogs(address(executor));
+        AlonqVault next = _newVault("next", 100e6, _rules());
+        assertEq(executor.followersOf(leader, 1, 2)[0], address(next), "reuses the empty slot");
+        assertEq(executor.followerSlots(leader), 3);
+        for (uint256 i; i < 3; i++) {
+            address owner = i == 1 ? makeAddr("next") : makeAddr(string.concat("follower", vm.toString(i)));
+            AlonqVault x = i == 1 ? next : v[i];
+            vm.recordLogs();
+            vm.prank(owner);
+            x.unfollow();
+            _forwardLogs(address(executor));
+        }
+        assertEq(executor.followerCount(leader), 0);
+        assertEq(executor.followerSlots(leader), 0, "a clean list");
+        assertEq(rc.followerCount(leader), 0, "and the reactive contract unsubscribed");
+    }
+
+    /// @dev Deliver a copy callback's trade for the batch starting at `cursor`, as a continuation would.
+    function _deliverAt(ISystemContract.CallbackConfiguration_V_1_0 memory c, uint256 cursor)
+        internal
+        returns (bool ok, bytes memory ret)
+    {
+        bytes memory args = new bytes(c.payload.length - 4);
+        for (uint256 i; i < args.length; i++) {
+            args[i] = c.payload[i + 4];
+        }
+        (, LeaderTrade memory t,,,) = abi.decode(args, (address, LeaderTrade, uint256, uint256, uint256));
+        vm.prank(PROXY);
+        (ok, ret) = address(executor)
+            .call(abi.encodeCall(AlonqExecutor.onLeaderTrade, (address(rc), t, cursor, 4, cursor + 4)));
+    }
+
+    function test_aLostContinuationCanBeRequestedAgain_andReachesOnlyWhoItMissed() public {
+        rc.setBatchSize(1); // 8 parallel batches of 1, then a continuation
+        AlonqVault[] memory v = _vaults(10);
+        _leaderBuys(address(nvda), 20 * ONE);
+        assertEq(sys.callbacks(), 8);
+        for (uint256 i; i < 8; i++) {
+            ISystemContract.CallbackConfiguration_V_1_0 memory c = sys.callbackAt(i);
+            vm.prank(PROXY);
+            (bool ok,) = c.recipient.call{ gas: c.gasLimit }(Relay.inject(c.payload, address(rc)));
+            assertTrue(ok);
+        }
+        // The last batch asked for followers 8-9 (BatchPending), and that request was lost: never forwarded.
+        assertEq(_held(v[8]), 0);
+        assertEq(_held(v[9]), 0);
+        uint256 each = _held(v[0]);
+
+        vm.prank(stranger);
+        vm.expectRevert(AlonqExecutor.OnlyDeployer.selector);
+        executor.requestBatch(1, leader, 8);
+
+        vm.recordLogs();
+        executor.requestBatch(1, leader, 8); // the operator, after the health view showed it pending
+        _forwardLogs(address(executor));
+        delivered = 8;
+        _relayAll(); // the batch from 8, and its own continuation from 9
+        assertEq(_held(v[8]), each);
+        assertEq(_held(v[9]), each);
+
+        vm.recordLogs();
+        executor.requestBatch(1, leader, 0); // asking for an already-delivered batch again is harmless
+        _forwardLogs(address(executor));
+        _relayAll();
+        for (uint256 i; i < 10; i++) {
+            assertEq(_held(v[i]), each, "nobody copied twice");
+        }
+    }
+
+    function test_recoveryRequests_repeated_concurrent_orLate_neverCopyAnyoneTwice() public {
+        AlonqVault[] memory v = _vaults(10); // batches [0,4) [4,8) [8,10)
+        _leaderBuys(address(nvda), 20 * ONE);
+        assertEq(sys.callbacks(), 3);
+        // The operator asks for the second batch twice while the original is still pending.
+        vm.recordLogs();
+        executor.requestBatch(1, leader, 4);
+        executor.requestBatch(1, leader, 4);
+        _forwardLogs(address(executor));
+        assertEq(sys.callbacks(), 5);
+        // Delivered newest first: the two re-requests, then the originals in reverse order.
+        for (uint256 i = sys.callbacks(); i > 0; i--) {
+            _deliver(i - 1);
+        }
+        delivered = sys.callbacks();
+        _relayAll(); // and anything those asked for
+        uint256 each = _held(v[0]);
+        for (uint256 i; i < 10; i++) {
+            assertEq(_held(v[i]), each, "every follower exactly once");
+        }
+    }
+
+    function test_recoveryOfAnUnknownTrade_copiesNothing() public {
+        AlonqVault[] memory v = _vaults(2);
+        vm.recordLogs();
+        executor.requestBatch(999, leader, 0); // a trade the reactive contract never saw
+        _forwardLogs(address(executor));
+        _relayAll();
+        assertEq(_held(v[0]), 0);
+        assertEq(_held(v[1]), 0);
+    }
+
+    function test_recoveryOfABatchThatCantExist_isRefused() public {
+        _vaults(2);
+        vm.expectRevert(AlonqExecutor.NoSuchBatch.selector);
+        executor.requestBatch(1, leader, 2); // past the last follower
+        vm.expectRevert(AlonqExecutor.NoSuchBatch.selector);
+        executor.requestBatch(1, stranger, 0); // a leader nobody follows
+        executor.requestBatch(1, leader, 1); // a real slot: fine
     }
 
     // ---------------------------------------------------------------------- failure and retry

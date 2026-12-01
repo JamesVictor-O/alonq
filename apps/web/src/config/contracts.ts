@@ -25,7 +25,21 @@ const dev = {
   reactive: "0x51dc09F54B39cb69AD2F5a660d9819E7FCc2c8fd",
 } as const satisfies Record<string, Address>;
 
-const ZERO = "0x0000000000000000000000000000000000000000" as Address;
+/**
+ * DEV ONLY: the mock venue and Stock Tokens of the testnet deployment, for the Leader studio's test trades. A trade
+ * there moves the token from or to the venue, which the copy engine watches like a real pool. Null on mainnet.
+ */
+export const devTrading = isDev
+  ? {
+      venue: "0x2D6139aED59e3643fD92EdB11DfC8B8CB26F8ee8" as Address,
+      stocks: [
+        { symbol: "NVDA", address: "0x43622dD1861EA5728CDfC32AEa5D5335928D884E" as Address },
+        { symbol: "TSLA", address: "0x3B9C0fD5f74C9c04505a474602A31e4A08906875" as Address },
+      ],
+    }
+  : null;
+
+const ZERO ="0x0000000000000000000000000000000000000000" as Address;
 const env = (v: string | undefined, fallback: Address) => (v ? (v as Address) : fallback);
 
 /** ALONQ deployments. Env vars override; dev falls back to the live Base Sepolia deployment. */
