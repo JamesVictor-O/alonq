@@ -2,7 +2,8 @@ import { Hono } from "hono";
 import { getAddress, isAddress } from "viem";
 import { db } from "ponder:api";
 import schema from "ponder:schema";
-import { graphql } from "ponder";
+import { decodeCheckpoint, graphql, sql } from "ponder";
+import { vaults } from "../../lib/vaults";
 import { PERIODS, type Period, type Style } from "../../../web/src/lib/traders/types";
 import { SORTS, type SortKey } from "../../../web/src/lib/traders/source";
 import { snapshot, untracked } from "./dataset";
@@ -114,10 +115,28 @@ app.get("/vaults/activity", async (c) => {
 /** Median copy latency over the last 7 days, from Copied events. */
 app.get("/vaults/latency", async (c) => c.json(await copyLatency(7)));
 
-/** The copy engine's recent callbacks, for the automation health view; `indexedThrough` says how current it is. */
+/**
+ * The block time a chain is indexed through, from Ponder's own checkpoint table: how current that chain's tables
+ * are. Null if it can't be read.
+ */
+async function indexedThrough(chain: string): Promise<number | null> {
+  try {
+    const res = (await db.execute(sql`SELECT latest_checkpoint FROM _ponder_checkpoint WHERE chain_name = ${chain}`)) as unknown as
+      | { rows?: { latest_checkpoint: string }[] }
+      | { latest_checkpoint: string }[];
+    const row = Array.isArray(res) ? res[0] : res.rows?.[0];
+    return row ? Number(decodeCheckpoint(row.latest_checkpoint).blockTimestamp) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The copy engine's recent callbacks, for the automation health view. `indexedThrough` is how current the vaults'
+ * chain is (where the executor's callbacks land), not the Robinhood swap data behind the rankings.
+ */
 app.get("/health/execution", async (c) => {
-  const s = await snapshot().catch(() => null);
-  return c.json({ indexedThrough: s?.source.asOf ?? null, ...(await executionHealth()) });
+  return c.json({ indexedThrough: await indexedThrough(vaults.chain), ...(await executionHealth()) });
 });
 
 /** When a leader last traded a Stock Token (unix seconds), or null. */
