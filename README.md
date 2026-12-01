@@ -657,6 +657,8 @@ pnpm contracts:test
 | `NEXT_PUBLIC_ROBINHOOD_RPC` | Optional dedicated RPC |
 | `NEXT_PUBLIC_APP_URL` | Public URL of the app |
 | `NEXT_PUBLIC_VAULT_FACTORY`, `NEXT_PUBLIC_EXECUTOR`, `NEXT_PUBLIC_TOKEN_REGISTRY`, `NEXT_PUBLIC_LEADER_REGISTRY` | Filled after deployment |
+| `STUDIO_LEADER_PRIVATE_KEY` | **Server only, testnet only.** The testnet leader's key, so the Leader studio (`/app/studio`) can trade as that leader from any browser. The server signs only buys and sells of the two test stocks on the mock venue, and test-USDG mints: $1–$1,000 a buy, one trade every 20 seconds, none while the copy engine is in debt. Never prefix it with `NEXT_PUBLIC_`. |
+| `BASE_SEPOLIA_RPC` | Optional RPC for the studio's server-side transactions |
 
 ### Development network
 
@@ -781,7 +783,7 @@ Honest progress, updated as we build.
 | Full system live on testnets (Base Sepolia + Lasna) with the current code, redeployed 1 Dec 2026: buy and sell copies, a price-guard skip, a 7M cron sweep callback, indexed and shown in the app ([proof](#proof-of-execution)) | Done. Running out of lREACT stopped copying once, and the missed trades were lost (documented with the recovery) |
 | Mainnet deployment and proof transactions | Not started (needs Chainlink feed addresses, REACT, Robinhood ETH) |
 | App: discover traders, leader profile, copy setup, portfolio and vault dashboards, activity log, automation health | Built, running on the testnet deployment |
-| Leader studio (testnet only): the leader's wallet buys and sells test stocks and watches followers' copies arrive (`/app/studio`) | Built |
+| Leader studio (testnet only): anyone can make the testnet leader buy and sell test stocks, signed on the server within fixed limits, and watch followers' copies arrive (`/app/studio`) | Built |
 
 The order of work and dates are in [docs/implementation-plan.md](docs/implementation-plan.md).
 
