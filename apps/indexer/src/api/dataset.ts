@@ -5,8 +5,7 @@ import type { Address } from "viem";
 // The web app's trader analytics: same types, stats and ranking, so numbers match everywhere.
 import { DatasetSource } from "../../../web/src/lib/traders/dataset-source";
 import type { Dataset, PriceBook, Trade, TraderRecord } from "../../../web/src/lib/traders/types";
-import { CHAIN_ID } from "../../lib/chain";
-import { markets } from "../../lib/markets";
+import { markets, rankingsChain } from "../../lib/markets";
 import { isContractCode } from "../../lib/pricing";
 import { ensName, refreshEns } from "./ens";
 
@@ -26,7 +25,8 @@ function checkContracts(addresses: Address[]): void {
   if (checking) return;
   const todo = addresses.filter((a) => !contractCache.has(a.toLowerCase()));
   if (todo.length === 0) return;
-  const client = publicClients.robinhood;
+  const client = publicClients[rankingsChain];
+  if (!client) return;
   checking = (async () => {
     for (let i = 0; i < todo.length; i += CODE_BATCH) {
       const chunk = todo.slice(i, i + CODE_BATCH);
@@ -87,7 +87,7 @@ async function build(): Promise<Snapshot> {
   const dataset: Dataset = {
     asOf,
     live: true,
-    chainId: CHAIN_ID,
+    chainId: markets.chainId, // where these trades happened: Robinhood Chain, or the testnet
     tickers: markets.tokens.filter((t) => prices[t.symbol]).map(({ symbol, name, address }) => ({ symbol, name, address })),
     prices: prices as PriceBook,
     traders,

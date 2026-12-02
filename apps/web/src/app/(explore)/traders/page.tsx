@@ -78,6 +78,8 @@ async function Board({ searchParams }: { searchParams: Promise<SearchParams> }) 
   ]);
   const top = best.rows[0];
   const sortLabel = SORTS.find((s) => s.key === p.sort)?.label ?? "Copy fit";
+  // The indexer ranks the testnet's traders when ALONQ runs on the testnet (Base Sepolia, 84532).
+  const testnetData = source.chainId === 84_532;
   const pageHref = (n: number) => {
     const next = new URLSearchParams();
     for (const [k, v] of Object.entries(boardSp)) if (typeof v === "string" && k !== "page") next.set(k, v);
@@ -90,8 +92,8 @@ async function Board({ searchParams }: { searchParams: Promise<SearchParams> }) 
       <section aria-label="At a glance" className="mb-8 grid grid-cols-2 gap-4 xl:grid-cols-4">
         <StatCard icon={Users} label="Traders ranked" value={count(best.total)} note={PERIOD_WORDS[p.period]} />
         <StatCard icon={Gauge} label="Best Copy fit" value={top ? `${top.copyFit}` : "—"} note={top?.name} />
-        <StatCard icon={ChartCandlestick} label="Stocks traded" value={count(source.tickers().length)} note="Robinhood Stock Tokens" />
-        <StatCard icon={Clock} label="Data updated" value={ago(source.asOf)} note={source.live ? "Robinhood Chain" : "Demo data"} count={false} />
+        <StatCard icon={ChartCandlestick} label="Stocks traded" value={count(source.tickers().length)} note={testnetData ? "Test Stock Tokens" : "Robinhood Stock Tokens"} />
+        <StatCard icon={Clock} label="Data updated" value={ago(source.asOf)} note={!source.live ? "Demo data" : testnetData ? "Base Sepolia testnet" : "Robinhood Chain"} count={false} />
       </section>
       <StartHere traders={suggestions} />
       <section aria-labelledby="board-title">
