@@ -5,10 +5,12 @@ import dev from "../../../contracts/deployments/dev-base-sepolia-lasna.json";
  * Where ALONQ's vaults live, for the copy activity. VAULTS_CHAIN picks it:
  * - "baseSepolia" (default): the dev deployment (contracts/deployments/dev-base-sepolia-lasna.json).
  * - "robinhood": a mainnet deployment, from VAULT_FACTORY, EXECUTOR and VAULTS_START_BLOCK.
- * VAULTS_START_BLOCK also moves the dev start later: Base Sepolia's public RPC answers eth_getLogs over 200
- * blocks at most, so a full backfill from the deployment is slow without a dedicated RPC (PONDER_RPC_URL_84532).
+ * VAULTS_START_BLOCK also moves the dev start later. The default RPC is PublicNode: it answers eth_getLogs over
+ * 10,000 blocks with full history, where Base's public RPC caps at 200 and dRPC's free plan at 100 (at those sizes a
+ * catch-up after hours offline takes days). Override with PONDER_RPC_URL_84532, and with VAULTS_GETLOGS_RANGE to
+ * match the smallest range any listed RPC allows.
  */
-const DEFAULT_BASE_SEPOLIA_RPC = "https://sepolia.base.org,https://base-sepolia.drpc.org";
+const DEFAULT_BASE_SEPOLIA_RPC = "https://base-sepolia-rpc.publicnode.com";
 
 export type VaultsConfig = {
   chain: "baseSepolia" | "robinhood";
@@ -52,8 +54,8 @@ function config(): VaultsConfig {
     factory: dev.factory as Address,
     executor: dev.executor as Address,
     startBlock: start(dev.destStartBlock),
-    // 100: dRPC's free tier caps eth_getLogs at 100 blocks (the public Base RPC at 200).
-    getLogsRange: Number(process.env.VAULTS_GETLOGS_RANGE ?? 100),
+    // PublicNode allows 10,000; set VAULTS_GETLOGS_RANGE lower for a capped RPC (dRPC free: 100, Base public: 200).
+    getLogsRange: Number(process.env.VAULTS_GETLOGS_RANGE ?? (process.env.PONDER_RPC_URL_84532 ? 100 : 10_000)),
   };
 }
 

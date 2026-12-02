@@ -88,5 +88,29 @@ its own restrictions and post heartbeats, so keep it separate from the deployer 
 
 ## Deploy
 
-Any Node host with Postgres (Railway, Render, Fly): set `DATABASE_URL`, the RPC and `SWAPS_FROM_DAYS`, then run
-`pnpm --filter indexer start --schema alonq`. Point the web app's `INDEXER_URL` at it.
+Any always-on Node host with Postgres. Not serverless hosts, and not hosts that sleep: a sleeping indexer stalls and
+the app's Activity and health go stale.
+
+**Railway:**
+1. **Service:** new project → Deploy from GitHub → this repo, with the root directory left at the **repo root**. The
+   indexer reads `contracts/deployments/*.json` and types from `apps/web`.
+2. **Database:** add Postgres to the project.
+3. **Commands:**
+   - Build: `pnpm install --frozen-lockfile`
+   - Start: `pnpm --filter indexer start --schema $RAILWAY_DEPLOYMENT_ID`
+
+   A new schema each deploy lets the new version sync while the old one keeps serving.
+4. **Variables:**
+
+   | Variable | Value |
+   |---|---|
+   | `DATABASE_URL` | A reference to the Postgres service |
+   | `PONDER_RPC_URL_4663` | A Robinhood Chain RPC; a dedicated one is much faster |
+   | `SWAPS_FROM_DAYS` | Rankings history (`7` to start; 30 days takes hours on a public RPC) |
+   | `PONDER_RPC_URL_84532` | Leave unset: it defaults to PublicNode, which allows 10,000-block `eth_getLogs`. If you set it, set `VAULTS_GETLOGS_RANGE` to that RPC's limit |
+
+5. **Networking:** generate a domain, or add a custom domain with a `CNAME` at your DNS provider. Set the health-check
+   path to `/ready` with a long timeout: it only answers 200 once the backfill is done.
+6. **Web app:** set its `INDEXER_URL` to that URL and redeploy it.
+7. **Check:** `<url>/status` should show all three chains at recent block times. `<url>/health/execution`'s
+   `indexedThrough` should be within a minute or two of now.
