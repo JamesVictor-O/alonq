@@ -8,17 +8,35 @@ import { markets, stockPoolIds, tokenAddresses } from "./lib/markets";
 
 /**
  * History window. A full backfill is ~6M swaps; every block with a swap is fetched to learn who traded, which
- * takes days on the public RPC. SWAPS_FROM_DAYS (default 30) starts that many days before the market sync;
+ * takes days on the public RPC. SWAPS_FROM_DAYS (default 30) starts that many days before now (the chain head);
  * SWAPS_FROM_DAYS=all indexes from the PoolManager's deployment (use a dedicated RPC).
  */
 const days = process.env.SWAPS_FROM_DAYS ?? "30";
 const blocksPerDay = 86_400 / markets.blockTimeSec;
+// The window counts back from now, not from the market sync (which may be weeks old). Now = the chain head, asked of
+// the RPC at startup; if it doesn't answer, the market sync's block (an older start, never one past the head).
+async function robinhoodHead(): Promise<number> {
+  try {
+    const res = await fetch(RPC_URL.split(",")[0]!.trim(), {
+      method: "POST",
+      headers: { "content-type": "application/json", "user-agent": "curl/8" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_blockNumber", params: [] }),
+      signal: AbortSignal.timeout(8_000),
+    });
+    const head = Number.parseInt(((await res.json()) as { result?: string }).result ?? "", 16);
+    if (Number.isFinite(head) && head > markets.syncedAtBlock) return head;
+  } catch {
+    /* fall back */
+  }
+  return markets.syncedAtBlock;
+}
 const swapsStart =
-  days === "all" ? POOL_MANAGER_START_BLOCK : Math.max(POOL_MANAGER_START_BLOCK, Math.floor(markets.syncedAtBlock - Number(days) * blocksPerDay));
+  days === "all" ? POOL_MANAGER_START_BLOCK : Math.max(POOL_MANAGER_START_BLOCK, Math.floor((await robinhoodHead()) - Number(days) * blocksPerDay));
 
 export default createConfig({
-  // Each chain indexes on its own: vault activity (Base Sepolia, Lasna) never waits for the long Robinhood swap
-  // backfill. Safe because no handler reads another chain's tables.
+  // Each chain's backfill runs on its own (no handler reads another chain's tables). But Ponder only starts live
+  // indexing once every chain's backfill is done: until the Robinhood swap window (SWAPS_FROM_DAYS) is backfilled,
+  // vault activity stops at the block its own backfill reached. Keep that window short on a public RPC.
   ordering: "multichain",
   // PONDER_PGLITE_DIR: a separate local database (e.g. a second instance for browser runs). Default .ponder/pglite.
   database: process.env.DATABASE_URL
