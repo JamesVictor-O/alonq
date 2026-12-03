@@ -41,10 +41,12 @@
 
 | | |
 |---|---|
-| Video (under 3 min) | `ADD LINK` |
-| Live app | `ADD LINK` |
-| Intro film | `ADD LINK` |
-| Product requirements | `ADD LINK` |
+| Demo video | [youtu.be/kZMH9HWaeBY](https://youtu.be/kZMH9HWaeBY) |
+| Live app (testnet) | [alonq.xyz](https://alonq.xyz) |
+| Leader studio: make the testnet leader trade, then watch the copies | [alonq.xyz/app/studio](https://alonq.xyz/app/studio) |
+| Reactive contract, live on Reactscan | [lasna.reactscan.net/address/0x81Fc…9E22](https://lasna.reactscan.net/address/0x81FcAC14cD9145A288D75249FE418c8B51399E22) |
+| Source code | [github.com/JamesVictor-O/alonq](https://github.com/JamesVictor-O/alonq) |
+| X (Twitter) | [@usealonq](https://x.com/usealonq) |
 
 > Every claim in this README about onchain behaviour links to a contract, a test or a transaction in [Deployments](#deployments) and [Proof of execution](#proof-of-execution).
 
